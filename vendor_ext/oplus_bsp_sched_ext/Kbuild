@@ -1,0 +1,22 @@
+obj-m += oplus_bsp_sched_ext.o
+oplus_bsp_sched_ext-y := \
+	main.o \
+	hmbird_kfunc.o \
+	hmbird_op16_compat.o \
+	hmbird_common_sysctl.o \
+	hmbird_dfx.o \
+	hmbird_minidump.o \
+	hmbird_II/hmbird_II.o \
+	hmbird_II/hmbird_II_sysctl.o \
+	hmbird_II/hmbird_II_freqgov.o \
+	hmbird_II/hmbird_II_shadow_tick.o \
+	hmbird_II/hmbird_II_critical_task_monitor.o \
+	hmbird_CameraScene/hmbird_CameraScene.o \
+	hmbird_CameraScene/hmbird_CameraScene_sysctl.o
+
+ccflags-y += -I$(src) -I$(src)/hmbird_II -I$(src)/hmbird_CameraScene \
+	-I/home/Shaosu/.gemini/antigravity/scratch/op13_kernel_6.18/out/vendor/op13/tree/vendor/oplus/kernel/cpu \
+	-I/home/Shaosu/.gemini/antigravity/scratch/op13_kernel_6.18/out/vendor/op13/tree/vendor/oplus/kernel/cpu/sched/sched_assist \
+	-I/home/Shaosu/.gemini/antigravity/scratch/op13_kernel_6.18/out/vendor/op13/tree/vendor/oplus/kernel/cpu/sched/frame_boost \
+	-I/home/Shaosu/.gemini/antigravity/scratch/op13_kernel_6.18/src/mods8850/vendor/oplus/kernel/cpu \
+	-DCONFIG_OPLUS_SYSTEM_KERNEL_QCOM=1 -DCONFIG_SCHED_WALT=1

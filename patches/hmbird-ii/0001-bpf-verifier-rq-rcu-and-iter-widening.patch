@@ -1,0 +1,118 @@
+diff --git a/kernel/bpf/verifier.c b/kernel/bpf/verifier.c
+index 24d621a96..de86cba7d 100644
+--- a/kernel/bpf/verifier.c
++++ b/kernel/bpf/verifier.c
+@@ -7269,6 +7269,12 @@ BTF_TYPE_SAFE_RCU_OR_NULL(struct request_sock) {
+ 	struct sock *sk;
+ };
+ 
++BTF_TYPE_SAFE_RCU(struct rq) {
++	struct task_struct *donor;
++	struct task_struct *curr;
++	struct task_struct *idle;
++};
++
+ /* full trusted: these fields are trusted even outside of RCU CS and never NULL */
+ BTF_TYPE_SAFE_TRUSTED(struct bpf_iter_meta) {
+ 	struct seq_file *seq;
+@@ -7325,6 +7331,7 @@ static bool type_is_rcu(struct bpf_verifier_env *env,
+ 	BTF_TYPE_EMIT(BTF_TYPE_SAFE_RCU(struct cgroup));
+ 	BTF_TYPE_EMIT(BTF_TYPE_SAFE_RCU(struct css_set));
+ 	BTF_TYPE_EMIT(BTF_TYPE_SAFE_RCU(struct cgroup_subsys_state));
++	BTF_TYPE_EMIT(BTF_TYPE_SAFE_RCU(struct rq));
+ 
+ 	return btf_nested_type_is_trusted(&env->log, reg, field_name, btf_id, "__safe_rcu");
+ }
+@@ -7485,6 +7492,7 @@ static int check_ptr_to_btf_access(struct bpf_verifier_env *env,
+ 			if (type_is_rcu(env, reg, field_name, btf_id)) {
+ 				/* ignore __rcu tag and mark it MEM_RCU */
+ 				flag |= MEM_RCU;
++				flag &= ~PTR_UNTRUSTED;
+ 			} else if (flag & MEM_RCU ||
+ 				   type_is_rcu_or_null(env, reg, field_name, btf_id)) {
+ 				/* __rcu tagged pointers can be NULL */
+@@ -7512,7 +7520,12 @@ static int check_ptr_to_btf_access(struct bpf_verifier_env *env,
+ 		}
+ 	} else {
+ 		/* Old compat. Deprecated */
+-		clear_trusted_flags(&flag);
++		if (in_rcu_cs(env) && type_is_rcu(env, reg, field_name, btf_id)) {
++			flag |= MEM_RCU;
++			flag &= ~PTR_UNTRUSTED;
++		} else {
++			clear_trusted_flags(&flag);
++		}
+ 	}
+ 
+ 	if (atype == BPF_READ && value_regno >= 0) {
+@@ -9130,20 +9143,21 @@ static bool regs_exact(const struct bpf_reg_state *rold,
+ 
+ static void maybe_widen_reg(struct bpf_verifier_env *env,
+ 			    struct bpf_reg_state *rold, struct bpf_reg_state *rcur,
+-			    struct bpf_idmap *idmap)
++			    struct bpf_idmap *idmap, bool force)
+ {
+ 	if (rold->type != SCALAR_VALUE)
+ 		return;
+ 	if (rold->type != rcur->type)
+ 		return;
+-	if (rold->precise || rcur->precise || regs_exact(rold, rcur, idmap))
++	if ((!force && (rold->precise || rcur->precise)) || regs_exact(rold, rcur, idmap))
+ 		return;
+ 	__mark_reg_unknown(env, rcur);
+ }
+ 
+ static int widen_imprecise_scalars(struct bpf_verifier_env *env,
+ 				   struct bpf_verifier_state *old,
+-				   struct bpf_verifier_state *cur)
++				   struct bpf_verifier_state *cur,
++				   bool force)
+ {
+ 	struct bpf_func_state *fold, *fcur;
+ 	int i, fr, num_slots;
+@@ -9157,7 +9171,7 @@ static int widen_imprecise_scalars(struct bpf_verifier_env *env,
+ 			maybe_widen_reg(env,
+ 					&fold->regs[i],
+ 					&fcur->regs[i],
+-					&env->idmap_scratch);
++					&env->idmap_scratch, force);
+ 
+ 		num_slots = min(fold->allocated_stack / BPF_REG_SIZE,
+ 				fcur->allocated_stack / BPF_REG_SIZE);
+@@ -9169,7 +9183,7 @@ static int widen_imprecise_scalars(struct bpf_verifier_env *env,
+ 			maybe_widen_reg(env,
+ 					&fold->stack[i].spilled_ptr,
+ 					&fcur->stack[i].spilled_ptr,
+-					&env->idmap_scratch);
++					&env->idmap_scratch, force);
+ 		}
+ 	}
+ 	return 0;
+@@ -9303,7 +9317,8 @@ static int process_iter_next_call(struct bpf_verifier_env *env, int insn_idx,
+ 		queued_iter->iter.state = BPF_ITER_STATE_ACTIVE;
+ 		queued_iter->iter.depth++;
+ 		if (prev_st)
+-			widen_imprecise_scalars(env, prev_st, queued_st);
++			widen_imprecise_scalars(env, prev_st, queued_st,
++						queued_iter->iter.depth >= 8);
+ 
+ 		queued_fr = queued_st->frame[queued_st->curframe];
+ 		mark_ptr_not_null_reg(&queued_fr->regs[BPF_REG_0]);
+@@ -11347,7 +11362,7 @@ static int prepare_func_exit(struct bpf_verifier_env *env, int *insn_idx)
+ 	 */
+ 	prev_st = in_callback_fn ? find_prev_entry(env, state, *insn_idx) : NULL;
+ 	if (prev_st) {
+-		err = widen_imprecise_scalars(env, prev_st, state);
++		err = widen_imprecise_scalars(env, prev_st, state, false);
+ 		if (err)
+ 			return err;
+ 	}
+@@ -17245,7 +17260,7 @@ static int check_cond_jmp_op(struct bpf_verifier_env *env,
+ 
+ 		queued_st->may_goto_depth++;
+ 		if (prev_st)
+-			widen_imprecise_scalars(env, prev_st, queued_st);
++			widen_imprecise_scalars(env, prev_st, queued_st, false);
+ 		*insn_idx += insn->off;
+ 		return 0;
+ 	}

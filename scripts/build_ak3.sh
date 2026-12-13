@@ -44,16 +44,16 @@ build_zip() {
 		cp "$TUNING_ZIP" "$dir/k618_tuning.zip"
 		tuning_hook='
 ### Install bundled 6.18 Kernel Tuning KSU module
-if [ -f "$home/k618_tuning.zip" ]; then
+if [ -f "$AKHOME/k618_tuning.zip" ]; then
 	ui_print " ";
 	ui_print "Installing 6.18 Kernel Tuning module...";
 	rm -rf /data/adb/modules/op16_hmbird_plugin 2>/dev/null;
-	if [ -x /data/adb/ksud ] && /data/adb/ksud module install "$home/k618_tuning.zip"; then
+	if [ -x /data/adb/ksud ] && /data/adb/ksud module install "$AKHOME/k618_tuning.zip"; then
 		ui_print "6.18 Kernel Tuning module installed via ksud!";
 	else
 		MODDIR=/data/adb/modules/k618_kernel_tuning;
 		rm -rf "$MODDIR" && mkdir -p "$MODDIR";
-		unzip -oq "$home/k618_tuning.zip" -x "META-INF/*" -d "$MODDIR";
+		unzip -oq "$AKHOME/k618_tuning.zip" -x "META-INF/*" -d "$MODDIR";
 		chmod 644 "$MODDIR/module.prop" "$MODDIR/sepolicy.rule" 2>/dev/null;
 		chmod 755 "$MODDIR/service.sh" 2>/dev/null;
 		ui_print "6.18 Kernel Tuning module extracted to $MODDIR!";
@@ -121,9 +121,9 @@ if [ -f "$KSU_KO" ] && [ -f "$KSUD_BIN" ]; then
 ### Official KernelSU LKM init_boot auto-patch
 ui_print " ";
 ui_print "Patching active init_boot with matched official KernelSU LKM...";
-chmod 755 "$home/tools/ksud" "$home/tools/magiskboot" 2>/dev/null;
-if PATH="$home/tools:$PATH" "$home/tools/ksud" boot-patch \
-	--module "$home/kernelsu.ko" \
+chmod 755 "$AKHOME/tools/ksud" "$AKHOME/tools/magiskboot" 2>/dev/null;
+if PATH="$AKHOME/tools:$PATH" "$AKHOME/tools/ksud" boot-patch \
+	--module "$AKHOME/kernelsu.ko" \
 	--partition init_boot \
 	--kmi android17-6.18 \
 	--flash; then

@@ -2,26 +2,31 @@
 
 A customized fork of [palazik/op13_kernel_6.18](https://github.com/palazik/op13_kernel_6.18) porting Google's Android Common Kernel **6.18.67 LTS** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), configured for **direct `fastboot flash boot`**, **official KernelSU LKM**, **standard GKI naming**, **cellular `rmnet_shs` QMI leak fix**, **full OnePlus proprietary tuning**, and **gamepad force-feedback / vibration redirection**.
 
-**Status:** based on upstream **test-81 + `dev`** (`android17-6.18-lts` 6.18.67 with Oryon AutoFDO, `-O3`, ADIOS, BBRv3, kCFI reboot fix, and universal AVB footer), tested on **ColorOS 17 (`PJZ110_17.0.2.301`)** with direct `fastboot flash boot_a`, normal reboots, overnight 5G SA/VoNR cellular stability (zero `shsusrd` QMI client leak), battery/charging, OnePlus tuning, and official KernelSU LKM (`32765`) root.
+**Status:** based on upstream **test-86** (`android17-6.18-lts` 6.18.67 with Oryon AutoFDO, `-O3`, ADIOS, BBRv3, kCFI reboot fix, and flashable AVB footer + built-in `CONFIG_CMDLINE`), enhanced with **open-source HMBird II (`sched_ext`) kernel driver**, **`memcomp` in-memory compressed backend (direct LZ4 fast path)**, **Oryon BBML2 linear mapping**, **SLUB sheaves**, **Linux 7.0 `folio_zero_user`**, and **`vmalloc/vmap` CONT_PTE**. Tested on **ColorOS 17 (`PJZ110_17.0.2.301`)** with Kernel Flasher AK3 + direct `fastboot flash boot_a`, normal reboots, gaming stability, and official KernelSU LKM (`32771`) root.
 
 | | |
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750 / `PJZ110`) |
 | **Tested ROMs** | ColorOS 16.0.10 CN and ColorOS 17 (`PJZ110_17.0.2.301`) |
 | **Kernel** | ACK `android17-6.18-lts` (`6.18.67-android17-0-gc22205f6c5bc-ab20261209-4k`), built with LLVM 22 (`OP13_PERF=1`) |
-| **Root** | Clean kernel (BakaSU removed) + matched official [KernelSU](https://github.com/tiann/KernelSU) (`419f6772`, `v3.3.1+85` / `32765`) out-of-tree LKM (`android17-6.18_kernelsu.ko`) |
-| **Boot Image** | Directly flashable `boot-full.img` (with universal AVB footer) & dual AnyKernel3 zips (`scripts/build_ak3.sh`) |
-| **Upstream** | [palazik/op13_kernel_6.18](https://github.com/palazik/op13_kernel_6.18) (merged up to `test-81` + `dev` `0858cd9`) |
+| **Root** | Clean kernel (BakaSU removed) + matched official [KernelSU](https://github.com/tiann/KernelSU) (`0bd0e288` / `32771`) out-of-tree LKM (`android17-6.18_kernelsu.ko`) |
+| **Memory** | `memcomp` (`CONFIG_MEMCOMP=y`, `ZRAM=n`, `ZSWAP=n`) with direct LZ4 fast path & `-O3` |
+| **Scheduler** | Qualcomm WALT + open-source HMBird II (`sched_ext`) kernel driver (`oplus_bsp_sched_ext.ko`) & `hmbird` cpufreq governor |
+| **Boot Image** | Directly flashable `boot-full.img` (with stock AVB properties) & dual AnyKernel3 zips (`scripts/build_ak3.sh`, Android Kernel Flasher only) |
+| **Upstream & Credits** | [palazik/op13_kernel_6.18](https://github.com/palazik/op13_kernel_6.18) (`test-86`), [walunt236/op13_kernel_6.18](https://github.com/walunt236/op13_kernel_6.18) (6.18 `memcomp` & MM optimizations), [nakixii/memcomp](https://github.com/nakixii/memcomp) |
 
 ## What this fork changes over upstream
 
-- **Performance tuning & upstream `dev` features** — includes `OP13_PERF=1` (Oryon AutoFDO, `-O3` on kernel hot paths & 17 vendor drivers, ADIOS I/O scheduler, BBRv3 + `fq`, Lazy Preemption, NEON LZ4, per-VMA lock page fault retry), `cnss2` kCFI reboot panic fix, universal AVB footer on `boot-full.img`, Wi-Fi MAC / `Android/data` privacy fixes, and extra Netfilter modules (`TTL`/`HL`, `addrtype`, IPv6 NAT/MASQUERADE, `ipset`).
+- **Open-source HMBird II (`sched_ext`) kernel support** — enables `CONFIG_SCHED_CLASS_EXT=y`, adds the GPLv2 `oplus_bsp_sched_ext.ko` driver (`vendor_ext/oplus_bsp_sched_ext/`) with 6.18 BTF kfuncs, `hmbird` cpufreq governor (`SCHED_CPUFREQ_IOWAIT` flag isolation), and `fair.c` / WALT / `sched_assist` / `locking_strategy` SCX transition guards. *(Proprietary userspace plugins such as `libhmbirdm.so` and scene XMLs are NOT included in this repository or releases.)*
+- **`memcomp` compressed memory backend (direct LZ4)** — integrates the 15-patch 6.18 `memcomp` series from `walunt236/op13_kernel_6.18` (`CONFIG_MEMCOMP=y`, `ZRAM=n`, `ZSWAP=n`) with direct `LZ4_compress_default` / `LZ4_decompress_safe` fast path and `-O3` on `memcomp.o` / `zsmalloc.o`.
+- **Additional 6.18 MM & ARM64 performance optimizations** — imports Oryon BBML2 no-abort linear block mapping, SLUB per-CPU sheaves (capacity 32) for `dentry`, `filp`, and `skbuff_head_cache`, hot-path `-O3` (`vma`, `mmap`, `huge_memory`, `madvise`, `contpte`), Linux 7.0 `folio_zero_user` contiguous zeroing (`clear_pages()`), and `vmalloc/vmap` v12 arm64 `CONT_PTE` block mapping.
+- **Performance tuning & upstream `test-86` features** — includes `OP13_PERF=1` (Oryon AutoFDO, `-O3`, ADIOS I/O scheduler, BBRv3 + `fq`, Lazy Preemption, NEON LZ4, per-VMA lock page fault retry), `cnss2` kCFI reboot panic fix, flashable AVB footer (`device/op13/stock/avb-boot.txt`) + built-in `CONFIG_CMDLINE`, Wi-Fi MAC / `Android/data` privacy fixes, and extra Netfilter modules (`TTL`/`HL`, `addrtype`, IPv6 NAT/MASQUERADE, `ipset`).
 - **Native OP13 `rmnet_shs` / `rmnet_perf` + 32 IPA mux channels** — fixes the ~24h mobile network drop (`shsusrd` QMI WDS client ID exhaustion / `SETUP_DATA_CALL 0xffff`) and raises `rmnet_ipa.c` `MAX_NUM_OF_MUX_CHANNEL` from `15` to `32` for ColorOS 17's 21 `rmnet` interfaces.
 - **Standard GKI kernel name & real build date** — uses official GKI long format (`6.18.67-android17-0-gc22205f6c5bc-ab20261209-4k`) and sets `KBUILD_BUILD_TIMESTAMP` to the real English UTC build time instead of a hardcoded date.
-- **Official KernelSU LKM (`32765` / `419f6772`)** — builds matched official `android17-6.18_kernelsu.ko` (0-byte `__versions`, verified with KernelSU's `check_symbol` against the built `vmlinux`) via [`scripts/build_ksu_lkm.sh`](scripts/build_ksu_lkm.sh).
+- **Official KernelSU LKM (`32771` / `0bd0e288`)** — builds matched official `android17-6.18_kernelsu.ko` (0-byte `__versions`, verified with KernelSU's `check_symbol` against the built `vmlinux`) via [`scripts/build_ksu_lkm.sh`](scripts/build_ksu_lkm.sh).
 - **Full gamepad force-feedback (vibration)** — enables `CONFIG_JOYSTICK_XPAD_FF`, `CONFIG_JOYSTICK_XPAD_LEDS`, `CONFIG_HID_PID`, `CONFIG_LOGITECH_FF`, `CONFIG_LOGIRUMBLEPAD2_FF`, `CONFIG_HID_BETOP_FF`, `CONFIG_STEAM_FF`, and `CONFIG_HID_GOOGLE_STADIA_FF` alongside `INPUT_FF_MEMLESS`, `PLAYSTATION_FF`, `SONY_FF`, and `NINTENDO_FF`.
 - **Built-in NoMount VFS + `tmpfs` xattr/ACL (`CONFIG_NOMOUNT=y`, `CONFIG_TMPFS_XATTR=y`, `CONFIG_TMPFS_POSIX_ACL=y`)** — integrates [maxsteeel/nomount](https://github.com/maxsteeel/nomount) and full `tmpfs` SELinux xattr/ACL support directly into the kernel so NoMount and overlayfs/tmpfs KernelSU metamodules work natively on 6.18.
-- **AnyKernel3 packaging** — adds [`scripts/build_ak3.sh`](scripts/build_ak3.sh) and embeds the full OP13 runtime cmdline into `CONFIG_CMDLINE` so both `boot-full.img` and the AnyKernel3 zip work out of the box.
+- **AnyKernel3 packaging** — [`scripts/build_ak3.sh`](scripts/build_ak3.sh) builds Clean and KSU-LKM AnyKernel3 zips (Recovery flashing is intentionally blocked; flash inside Android via Kernel Flasher).
 
 ## Features
 

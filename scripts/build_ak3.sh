@@ -10,6 +10,8 @@ cd "$ROOT"
 BOOT_FULL="$ROOT/out/boot/boot-full.img"
 KSU_KO="$ROOT/out/ksu-lkm/android17-6.18_kernelsu.ko"
 KSUD_BIN="$ROOT/tools/ksud-arm64"
+# Optional local KSU tuning module zip (never committed to git)
+TUNING_ZIP="${TUNING_ZIP:-}"
 [ -f "$BOOT_FULL" ] || { echo "build_ak3: missing $BOOT_FULL"; exit 1; }
 [ -d "$ROOT/tools/AnyKernel3" ] || { echo "build_ak3: missing tools/AnyKernel3"; exit 1; }
 
@@ -35,6 +37,29 @@ build_zip() {
 		cp "$KSUD_BIN" "$dir/tools/ksud"
 		chmod 755 "$dir/tools/ksud"
 		cp "$KSU_KO" "$dir/kernelsu.ko"
+	fi
+
+	local tuning_hook=""
+	if [ -n "$TUNING_ZIP" ] && [ -f "$TUNING_ZIP" ]; then
+		cp "$TUNING_ZIP" "$dir/k618_tuning.zip"
+		tuning_hook='
+### Install bundled 6.18 Kernel Tuning KSU module
+if [ -f "$home/k618_tuning.zip" ]; then
+	ui_print " ";
+	ui_print "Installing 6.18 Kernel Tuning module...";
+	rm -rf /data/adb/modules/op16_hmbird_plugin 2>/dev/null;
+	if [ -x /data/adb/ksud ] && /data/adb/ksud module install "$home/k618_tuning.zip"; then
+		ui_print "6.18 Kernel Tuning module installed via ksud!";
+	else
+		MODDIR=/data/adb/modules/k618_kernel_tuning;
+		rm -rf "$MODDIR" && mkdir -p "$MODDIR";
+		unzip -oq "$home/k618_tuning.zip" -x "META-INF/*" -d "$MODDIR";
+		chmod 644 "$MODDIR/module.prop" "$MODDIR/sepolicy.rule" 2>/dev/null;
+		chmod 755 "$MODDIR/service.sh" 2>/dev/null;
+		ui_print "6.18 Kernel Tuning module extracted to $MODDIR!";
+	fi;
+fi;
+'
 	fi
 
 	cat > "$dir/anykernel.sh" <<EOF
@@ -70,11 +95,17 @@ PATCH_VBMETA_FLAG=auto;
 # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
 . tools/ak3-core.sh;
 
+# Block flashing in Recovery (must be flashed in Android via Kernel Flasher)
+if [ "\$(getprop sys.boot_completed 2>/dev/null)" != "1" ] || [ -f /sbin/recovery ] || [ -f /system/bin/recovery ]; then
+	abort "Recovery flashing is disabled! Please flash this zip in Android using Kernel Flasher.";
+fi;
+
 # boot install (GKI boot partition has no ramdisk; kernel Image carries zstd driver layer + cmdline)
 split_boot;
 flash_boot;
 ## end boot install
 $extra_script
+$tuning_hook
 EOF
 
 	rm -f "$out_zip"

@@ -72,7 +72,7 @@ __bpf_kfunc bool hb_bpf_is_ux(struct task_struct *p)
 	if (unlikely(!global_sched_assist_enabled))
 		return false;
 
-	if (!test_task_is_fair(p))
+	if (p->prio < MAX_RT_PRIO || p->prio >= MAX_PRIO)
 		return false;
 
 	return oplus_get_ux_state(p) & SCHED_ASSIST_UX_MASK;
@@ -119,12 +119,9 @@ __bpf_kfunc void hb_bpf_cpuperf_set(int cpu, u32 perf, unsigned int flags)
 	rq = cpu_rq(cpu);
 	WRITE_ONCE(rq->scx.cpuperf_target, perf);
 
-	/* Only invoke cpufreq_update_util on the local CPU to avoid ABBA rq-lock deadlocks */
-	if (cpu == smp_processor_id()) {
-		rcu_read_lock_sched_notrace();
-		cpufreq_update_util(rq, flags);
-		rcu_read_unlock_sched_notrace();
-	}
+	rcu_read_lock_sched_notrace();
+	cpufreq_update_util(rq, flags | HMBIRD_CPUFREQ_MAGIC_BIT);
+	rcu_read_unlock_sched_notrace();
 }
 
 __bpf_kfunc int hb_bpf_task_sched_class(struct task_struct *p)

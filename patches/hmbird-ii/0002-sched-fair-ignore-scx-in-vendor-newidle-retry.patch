@@ -1,0 +1,49 @@
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 41e753d8b..ac561d830 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -9310,9 +9310,20 @@ pick_next_task_fair(struct rq *rq, struct rq_flags *rf)
+ 	 */
+ 	prev = rq->donor;
+ 	trace_android_rvh_before_pick_task_fair(rq, &p, prev, rf);
++#ifdef CONFIG_SCHED_CLASS_EXT
++	if (unlikely(p && (p->sched_class != &fair_sched_class || !p->se.on_rq || p->se.sched_delayed)))
++		p = NULL;
++#endif
+ 	if (!p) {
+-		p = pick_task_fair(rq, rf);
++		struct task_struct *orig_p = pick_task_fair(rq, rf);
++
++		p = orig_p;
+ 		trace_android_rvh_replace_next_task_fair(rq, &p, prev);
++#ifdef CONFIG_SCHED_CLASS_EXT
++		if (unlikely(p && p != orig_p &&
++			     (p->sched_class != &fair_sched_class || !p->se.on_rq || p->se.sched_delayed)))
++			p = orig_p;
++#endif
+ 	}
+ 	if (!p)
+ 		goto idle;
+@@ -13267,8 +13278,21 @@ static int sched_balance_newidle(struct rq *this_rq, struct rq_flags *rf)
+ 	int done = 0;
+ 
+ 	trace_android_rvh_sched_newidle_balance(this_rq, rf, &pulled_task, &done);
+-	if (done)
++	if (done) {
++#ifdef CONFIG_SCHED_CLASS_EXT
++		/*
++		 * Vendor newidle_balance hooks ported from 6.6 check
++		 * (nr_running != cfs.h_nr_queued) to detect higher-priority
++		 * tasks and return -1 (RETRY_TASK). With sched_ext below fair,
++		 * scx.nr_running also contributes to nr_running, which causes
++		 * an infinite RETRY_TASK livelock in __pick_next_task().
++		 */
++		if (pulled_task < 0 &&
++		    this_rq->nr_running == this_rq->cfs.h_nr_queued + this_rq->scx.nr_running)
++			pulled_task = 0;
++#endif
+ 		return pulled_task;
++	}
+ 
+ 	update_misfit_status(NULL, this_rq);
+ 

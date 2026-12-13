@@ -589,7 +589,12 @@ static void hmbirdgov_update_freq(struct update_util_data *cb, u64 time, unsigne
 	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(hg_cpu->cpu);
 	struct rq *rq = cpu_rq(hg_cpu->cpu);
 	int cluster_id = topology_cluster_id(hg_cpu->cpu);
-	unsigned int flag = flags & HMBIRD_CPUFREQ_PERF_FLAG_MASK;
+	unsigned int flag;
+
+	/* Ignore core scheduler cpufreq_update_util calls (e.g. SCHED_CPUFREQ_IOWAIT == 1) */
+	if (!(flags & HMBIRD_CPUFREQ_MAGIC_BIT))
+		return;
+	flag = flags & HMBIRD_CPUFREQ_PERF_FLAG_MASK;
 
 	if (flag == HMBIRD_CPUFREQ_WINDOW_ROLLOVER_FLAG || flag == HMBIRD_TASK_UCLAMP_UPDATE_FLAG
 						|| flag == HMBIRD_CPUFREQ_CAMREA_BOOST_FLAG) {

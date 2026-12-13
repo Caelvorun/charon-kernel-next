@@ -82,6 +82,20 @@ static int hb_cam_sub_handler(const struct ctl_table *table, int write,
 	return ret;
 }
 
+extern atomic_t __hb_ops_enabled;
+
+static int hb_scx_enabled_handler(const struct ctl_table *table, int write,
+				  void *buffer, size_t *lenp, loff_t *ppos)
+{
+	unsigned int val = atomic_read(&__hb_ops_enabled) ? 1 : 0;
+	struct ctl_table tmp = *table;
+
+	if (write)
+		return 0;
+	tmp.data = &val;
+	return proc_dointvec(&tmp, write, buffer, lenp, ppos);
+}
+
 static struct ctl_table hb_op16_ii_table[] = {
 	{
 		.procname = "busy_pct",
@@ -109,7 +123,7 @@ static struct ctl_table hb_op16_ii_table[] = {
 		.data = &hmbird_enable,
 		.maxlen = sizeof(unsigned int),
 		.mode = 0666,
-		.proc_handler = proc_dointvec,
+		.proc_handler = hb_scx_enabled_handler,
 	},
 	{
 		.procname = "prefer_pri",
@@ -149,6 +163,7 @@ static struct ctl_table hb_op16_cam_table[] = {
 /* 6.18 vendor hook bridges */
 static void vh_scx_task_can_run_on(void *unused, bool *disallow, struct task_struct *p, struct rq *rq)
 {
+	*disallow = false;
 	if (!hmbird_enable)
 		return;
 	__this_cpu_write(hb_disallow_flag, false);

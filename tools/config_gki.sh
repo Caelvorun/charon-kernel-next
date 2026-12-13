@@ -68,6 +68,10 @@ PERF=${OP13_PERF:-1}
 PERF_SW=
 [ "$PERF" = 1 ] && PERF_SW=$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf" | tr '\n' ' ')
 [ -n "$PERF_SW" ] && $C/scripts/config --file "$O/.config" $PERF_SW
+if [ -f "$ROOT/patches/memcomp/gki.conf" ] && [ -f "$C/mm/memcomp.c" ]; then
+	MC_SW=$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/patches/memcomp/gki.conf" | tr '\n' ' ')
+	[ -n "$MC_SW" ] && $C/scripts/config --file "$O/.config" $MC_SW
+fi
 $M olddefconfig >> "$O/../gki-config.log" 2>&1
 CHECK="MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND JOYSTICK_XPAD_FF HID_PID NOMOUNT TMPFS_XATTR TMPFS_POSIX_ACL $NF_SW"
 [ "$PERF" = 1 ] && CHECK=$(echo " $CHECK " | sed -e 's/ MODULE_ALLOW_BTF_MISMATCH / /')
@@ -75,8 +79,11 @@ for c in $CHECK; do
 	grep -q "^CONFIG_$c=y" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }
 done
 if [ "$PERF" = 1 ]; then
-	# every switch that did not take, then stop
+	# every switch that did not take, then stop (skip ZRAM_* when MEMCOMP disables ZRAM)
 	bad=$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf" | while read -r op name val; do
+		if grep -q '^CONFIG_MEMCOMP=y' "$O/.config" && [[ "$name" == ZRAM* ]]; then
+			continue
+		fi
 		case "$op" in
 		-e) grep -q "^CONFIG_$name=y" "$O/.config" ;;
 		-d) ! grep -qE "^CONFIG_$name=[ym]" "$O/.config" ;;

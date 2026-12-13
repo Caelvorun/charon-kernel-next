@@ -1106,6 +1106,19 @@ echo "NoMount: $(git -C "$ROOT/src/nomount" describe --tags) as fs/nomount"
 # the performance tuning (above)
 [ "$PERF" = 1 ] && python3 -I "$ROOT/tools/perf_tune.py" "$C" "$ROOT/perf"
 
+# HMBird II, memcomp, and 6.19~7.4 perf patch series (idempotent)
+for pdir in "$ROOT/patches/hmbird-ii" "$ROOT/patches/memcomp" "$ROOT/patches/perf"; do
+	[ -d "$pdir" ] || continue
+	for pf in "$pdir"/*.patch; do
+		[ -f "$pf" ] || continue
+		if git -C "$C" apply --reverse --check "$pf" 2>/dev/null; then
+			continue
+		fi
+		git -C "$C" apply "$pf"
+	done
+done
+[ -f "$ROOT/scripts/walunt_perf.py" ] && python3 -I "$ROOT/scripts/walunt_perf.py" "$C"
+
 # built-in initramfs (our module layer) unpacked after the bootloader's ramdisks, so it wins
 python3 -I - "$REF" "$C" <<'PY'
 import sys

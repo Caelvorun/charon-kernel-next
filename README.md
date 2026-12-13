@@ -55,13 +55,6 @@ Everything below is supported on ColorOS 16 and 17:
 
 ## Installing
 
-> **⚠️ IMPORTANT — AVB / `vbmeta` note**
->
-> `boot-full.img` now carries a universal AVB footer (no ROM properties), so direct `fastboot flash boot boot-full.img` works out of the box. If you flash via AnyKernel3 or encounter a fastboot bootloop on your ROM, disable AVB (`vbmeta` verification):
-> ```bash
-> fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
-> ```
-
 Always back up your stock `boot` and `init_boot` partitions first.
 
 1. **Test first (lossless, from RAM):**
@@ -69,7 +62,7 @@ Always back up your stock `boot` and `init_boot` partitions first.
    adb reboot bootloader
    fastboot boot boot-full.img
    ```
-2. **Flash via AnyKernel3 (Kernel Flasher / Horizon Kernel Flasher):**
+2. **Flash via AnyKernel3 (Android Kernel Flasher only — Recovery flashing is disabled):**
    - `AnyKernel3-OP13-*-KSU-LKM.zip` — flashes `Image` to `boot` **and** automatically patches & flashes your active `init_boot` with the matched official KernelSU LKM (`android17-6.18_kernelsu.ko`).
    - `AnyKernel3-OP13-*-Clean.zip` — flashes the clean `Image` to `boot` only (leaves `init_boot` untouched).
 3. **Or flash manually via `fastboot`:**

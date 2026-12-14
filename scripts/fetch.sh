@@ -112,13 +112,33 @@ fetch_nomount() {
 fetch_nomount &
 nomount_pid=$!
 
+# fgetpriority (aerath-stuff/fgetpriority): filter getpriority/setpriority/ioprio syscalls, built in
+FGP_URL=https://github.com/aerath-stuff/fgetpriority.git
+FGP_REV=9bd9b68658192765517405c2fbad88b68b95eec4
+fetch_fgetpriority() {
+	local path=src/fgetpriority
+	if [ "$(git -C "$path" rev-parse -q --verify HEAD 2> /dev/null)" = "$FGP_REV" ]; then
+		echo "$path: present ($(git -C "$path" rev-parse --short HEAD))"
+		return
+	fi
+	if [ ! -d "$path/.git" ]; then
+		git clone -q --filter=blob:none --no-checkout "$FGP_URL" "$path"
+	else
+		git -C "$path" fetch -q --filter=blob:none origin
+	fi
+	git -C "$path" -c advice.detachedHead=false checkout -q "$FGP_REV"
+	echo "$path: $(git -C "$path" rev-parse --short HEAD)"
+}
+fetch_fgetpriority &
+fgp_pid=$!
+
 pids=()
 for item in "${INPUTS[@]}"; do
 	IFS='|' read -r path url rev mirror <<< "$item"
 	fetch "$path" "$url" "$rev" "$mirror" &
 	pids+=($!)
 done
-for p in "${pids[@]}" "$msm_pid" "$ksu_pid" "$nomount_pid"; do wait "$p"; done
+for p in "${pids[@]}" "$msm_pid" "$ksu_pid" "$nomount_pid" "$fgp_pid"; do wait "$p"; done
 
 # the reference's 6.18 SoC integration (6.12 -> 6.18 fixes, plus kalama, which sun does not use)
 SOC=src/soc

@@ -1103,6 +1103,20 @@ fi
 [ "$(grep -c 'source "fs/nomount/Kconfig"' "$C/fs/Kconfig")" = 1 ] || { echo "NoMount: Kconfig edit failed"; exit 1; }
 echo "NoMount: $(git -C "$ROOT/src/nomount" describe --tags) as fs/nomount"
 
+# fgetpriority built in (src/fgetpriority/kernel -> drivers/fgetpriority, CONFIG_FGETPRIORITY=y)
+FGP_SRC=$ROOT/src/fgetpriority/kernel
+if [ -f "$FGP_SRC/Kconfig" ]; then
+	ln -sfn ../../fgetpriority/kernel "$C/drivers/fgetpriority"
+	[ -f "$C/drivers/fgetpriority/Kconfig" ] || { echo "fgetpriority: drivers/fgetpriority link broken"; exit 1; }
+	grep -q 'fgetpriority/' "$C/drivers/Makefile" || printf '\nobj-$(CONFIG_FGETPRIORITY) += fgetpriority/\n' >> "$C/drivers/Makefile"
+	if ! grep -q 'source "drivers/fgetpriority/Kconfig"' "$C/drivers/Kconfig"; then
+		n=$(grep -n '^endmenu' "$C/drivers/Kconfig" | tail -1 | cut -d: -f1)
+		sed -i "${n}i source \"drivers/fgetpriority/Kconfig\"" "$C/drivers/Kconfig"
+	fi
+	[ "$(grep -c 'source "drivers/fgetpriority/Kconfig"' "$C/drivers/Kconfig")" = 1 ] || { echo "fgetpriority: Kconfig edit failed"; exit 1; }
+	echo "fgetpriority: $(git -C "$ROOT/src/fgetpriority" rev-parse --short HEAD) as drivers/fgetpriority"
+fi
+
 # the performance tuning (above)
 [ "$PERF" = 1 ] && python3 -I "$ROOT/tools/perf_tune.py" "$C" "$ROOT/perf"
 

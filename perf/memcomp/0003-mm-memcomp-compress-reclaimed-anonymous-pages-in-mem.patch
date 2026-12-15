@@ -150,9 +150,8 @@ Signed-off-by: nakixii <nakixii@gmail.com>
  create mode 100644 mm/memcomp/zero.h
  create mode 100644 mm/memcomp/zero_convert.h
  create mode 100644 mm/memcomp/zero_load.h
-
 diff --git a/Documentation/admin-guide/kernel-parameters.txt b/Documentation/admin-guide/kernel-parameters.txt
-index 3436ce2f6..eb1bbfb92 100644
+index 3436ce2..eb1bbfb 100644
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -3878,6 +3878,16 @@ Kernel parameters
@@ -173,7 +172,7 @@ index 3436ce2f6..eb1bbfb92 100644
  			[KNL] Set the initial state for the memory hotplug
  			onlining policy. If not specified, the default value is
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index 58ef3e1e2..ce049028b 100644
+index 6f95bac..975a584 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
 @@ -17,6 +17,7 @@
@@ -184,7 +183,7 @@ index 58ef3e1e2..ce049028b 100644
  #include <linux/mmu_notifier.h>
  #include <linux/page_idle.h>
  #include <linux/shmem_fs.h>
-@@ -1113,7 +1114,26 @@ static void smaps_pte_entry(pte_t *pte, unsigned long addr,
+@@ -1122,7 +1123,26 @@ static void smaps_pte_entry(pte_t *pte, unsigned long addr,
  	} else if (is_swap_pte(ptent)) {
  		swp_entry_t swpent = pte_to_swp_entry(ptent);
  
@@ -212,7 +211,7 @@ index 58ef3e1e2..ce049028b 100644
  
  			mss->swap += PAGE_SIZE;
 diff --git a/include/linux/memcomp.h b/include/linux/memcomp.h
-index d399e76bd..20b553d12 100644
+index d399e76..20b553d 100644
 --- a/include/linux/memcomp.h
 +++ b/include/linux/memcomp.h
 @@ -2,12 +2,305 @@
@@ -524,7 +523,7 @@ index d399e76bd..20b553d12 100644
 +
 +#endif
 diff --git a/mm/Kconfig b/mm/Kconfig
-index 53c046d00..52fe1de20 100644
+index 53c046d..52fe1de 100644
 --- a/mm/Kconfig
 +++ b/mm/Kconfig
 @@ -122,6 +122,61 @@ config ZSWAP_COMPRESSOR_DEFAULT
@@ -590,7 +589,7 @@ index 53c046d00..52fe1de20 100644
  	tristate
  
 diff --git a/mm/Makefile b/mm/Makefile
-index 176c85efb..4b893506b 100644
+index 3e5abe3..6b54306 100644
 --- a/mm/Makefile
 +++ b/mm/Makefile
 @@ -79,6 +79,7 @@ endif
@@ -602,7 +601,7 @@ index 176c85efb..4b893506b 100644
  obj-$(CONFIG_HUGETLBFS)	+= hugetlb.o
  ifdef CONFIG_CMA
 diff --git a/mm/hmm.c b/mm/hmm.c
-index df9b11e1d..062577372 100644
+index df9b11e..0625773 100644
 --- a/mm/hmm.c
 +++ b/mm/hmm.c
 @@ -283,6 +283,9 @@ static int hmm_vma_handle_pte(struct mm_walk *walk, unsigned long addr,
@@ -616,7 +615,7 @@ index df9b11e1d..062577372 100644
  			pte_unmap(ptep);
  			hmm_vma_walk->last = addr;
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index 5dd6497e7..5be3232da 100644
+index a29c47c..3833d35 100644
 --- a/mm/huge_memory.c
 +++ b/mm/huge_memory.c
 @@ -40,6 +40,9 @@
@@ -629,7 +628,7 @@ index 5dd6497e7..5be3232da 100644
  
  #include <asm/tlb.h>
  #include <asm/pgalloc.h>
-@@ -3874,6 +3877,17 @@ static int __folio_split(struct folio *folio, unsigned int new_order,
+@@ -3895,6 +3898,17 @@ static int __folio_split(struct folio *folio, unsigned int new_order,
  		goto out_no_memcg;
  	}
  
@@ -647,7 +646,7 @@ index 5dd6497e7..5be3232da 100644
  	/*
  	 * switch to folio's memcg as xarray node allocation can happen and
  	 * needs to charge to it.
-@@ -4360,6 +4374,38 @@ void deferred_split_folio(struct folio *folio, bool partially_mapped)
+@@ -4382,6 +4396,38 @@ void deferred_split_folio(struct folio *folio, bool partially_mapped)
  		if (memcg)
  			set_shrinker_bit(memcg, folio_nid(folio),
  					 shrinker_id(deferred_split_shrinker));
@@ -687,7 +686,7 @@ index 5dd6497e7..5be3232da 100644
  	split_queue_unlock_irqrestore(ds_queue, flags);
  }
 diff --git a/mm/internal.h b/mm/internal.h
-index 1d515b4b0..428c2e18b 100644
+index aff3b44..8a186ef 100644
 --- a/mm/internal.h
 +++ b/mm/internal.h
 @@ -20,12 +20,88 @@
@@ -779,7 +778,7 @@ index 1d515b4b0..428c2e18b 100644
  /*
   * Maintains state across a page table move. The operation assumes both source
   * and destination VMAs already exist and are specified by the user.
-@@ -802,6 +878,14 @@ static inline bool folio_unqueue_deferred_split(struct folio *folio)
+@@ -803,6 +879,14 @@ static inline bool folio_unqueue_deferred_split(struct folio *folio)
  	return __folio_unqueue_deferred_split(folio);
  }
  
@@ -795,7 +794,7 @@ index 1d515b4b0..428c2e18b 100644
  {
  	struct folio *folio = (struct folio *)page;
 diff --git a/mm/madvise.c b/mm/madvise.c
-index d4c72dd92..8593a0953 100644
+index 569bc5d..eaf16b9 100644
 --- a/mm/madvise.c
 +++ b/mm/madvise.c
 @@ -7,6 +7,7 @@
@@ -806,7 +805,7 @@ index d4c72dd92..8593a0953 100644
  #include <linux/pagemap.h>
  #include <linux/syscalls.h>
  #include <linux/mempolicy.h>
-@@ -744,7 +745,14 @@ static int madvise_free_pte_range(pmd_t *pmd, unsigned long addr,
+@@ -776,7 +777,14 @@ static int madvise_free_pte_range(pmd_t *pmd, unsigned long addr,
  			swp_entry_t entry;
  
  			entry = pte_to_swp_entry(ptent);
@@ -824,7 +823,7 @@ index d4c72dd92..8593a0953 100644
  				nr_swap -= nr;
 diff --git a/mm/memcomp.c b/mm/memcomp.c
 new file mode 100644
-index 000000000..80b71e217
+index 0000000..80b71e2
 --- /dev/null
 +++ b/mm/memcomp.c
 @@ -0,0 +1,3561 @@
@@ -4391,7 +4390,7 @@ index 000000000..80b71e217
 +#endif
 diff --git a/mm/memcomp/access.h b/mm/memcomp/access.h
 new file mode 100644
-index 000000000..f9916937c
+index 0000000..f991693
 --- /dev/null
 +++ b/mm/memcomp/access.h
 @@ -0,0 +1,132 @@
@@ -4529,7 +4528,7 @@ index 000000000..f9916937c
 +#endif /* _MM_MEMCOMP_ACCESS_H */
 diff --git a/mm/memcomp/anon_folio.h b/mm/memcomp/anon_folio.h
 new file mode 100644
-index 000000000..a1ee0f272
+index 0000000..a1ee0f2
 --- /dev/null
 +++ b/mm/memcomp/anon_folio.h
 @@ -0,0 +1,84 @@
@@ -4619,7 +4618,7 @@ index 000000000..a1ee0f272
 +#endif /* _MM_MEMCOMP_ANON_FOLIO_H */
 diff --git a/mm/memcomp/anon_store.h b/mm/memcomp/anon_store.h
 new file mode 100644
-index 000000000..110c315cb
+index 0000000..110c315
 --- /dev/null
 +++ b/mm/memcomp/anon_store.h
 @@ -0,0 +1,245 @@
@@ -4870,7 +4869,7 @@ index 000000000..110c315cb
 +#endif /* _MM_MEMCOMP_ANON_STORE_H */
 diff --git a/mm/memcomp/api.h b/mm/memcomp/api.h
 new file mode 100644
-index 000000000..5e49d8484
+index 0000000..5e49d84
 --- /dev/null
 +++ b/mm/memcomp/api.h
 @@ -0,0 +1,149 @@
@@ -5025,7 +5024,7 @@ index 000000000..5e49d8484
 +#endif /* _MM_MEMCOMP_API_H */
 diff --git a/mm/memcomp/consumers.h b/mm/memcomp/consumers.h
 new file mode 100644
-index 000000000..929c046bf
+index 0000000..929c046
 --- /dev/null
 +++ b/mm/memcomp/consumers.h
 @@ -0,0 +1,64 @@
@@ -5095,7 +5094,7 @@ index 000000000..929c046bf
 +#endif /* _MM_MEMCOMP_CONSUMERS_H */
 diff --git a/mm/memcomp/fault.h b/mm/memcomp/fault.h
 new file mode 100644
-index 000000000..b83ee7011
+index 0000000..b83ee70
 --- /dev/null
 +++ b/mm/memcomp/fault.h
 @@ -0,0 +1,254 @@
@@ -5355,7 +5354,7 @@ index 000000000..b83ee7011
 +#endif /* _MM_MEMCOMP_FAULT_H */
 diff --git a/mm/memcomp/fault_alloc.h b/mm/memcomp/fault_alloc.h
 new file mode 100644
-index 000000000..d02876c28
+index 0000000..d02876c
 --- /dev/null
 +++ b/mm/memcomp/fault_alloc.h
 @@ -0,0 +1,23 @@
@@ -5384,7 +5383,7 @@ index 000000000..d02876c28
 +#endif /* _MM_MEMCOMP_FAULT_ALLOC_H */
 diff --git a/mm/memcomp/fifo.h b/mm/memcomp/fifo.h
 new file mode 100644
-index 000000000..5da528946
+index 0000000..5da5289
 --- /dev/null
 +++ b/mm/memcomp/fifo.h
 @@ -0,0 +1,136 @@
@@ -5526,7 +5525,7 @@ index 000000000..5da528946
 +#endif /* _MM_MEMCOMP_FIFO_H */
 diff --git a/mm/memcomp/folio.h b/mm/memcomp/folio.h
 new file mode 100644
-index 000000000..de8eeed27
+index 0000000..de8eeed
 --- /dev/null
 +++ b/mm/memcomp/folio.h
 @@ -0,0 +1,386 @@
@@ -5918,7 +5917,7 @@ index 000000000..de8eeed27
 +#endif /* _MM_MEMCOMP_FOLIO_H */
 diff --git a/mm/memcomp/format.h b/mm/memcomp/format.h
 new file mode 100644
-index 000000000..e086dfda9
+index 0000000..e086dfd
 --- /dev/null
 +++ b/mm/memcomp/format.h
 @@ -0,0 +1,308 @@
@@ -6232,7 +6231,7 @@ index 000000000..e086dfda9
 +#endif /* _MM_MEMCOMP_FORMAT_H */
 diff --git a/mm/memcomp/lifetime.h b/mm/memcomp/lifetime.h
 new file mode 100644
-index 000000000..642c76ce0
+index 0000000..642c76c
 --- /dev/null
 +++ b/mm/memcomp/lifetime.h
 @@ -0,0 +1,87 @@
@@ -6325,7 +6324,7 @@ index 000000000..642c76ce0
 +#endif /* _MM_MEMCOMP_LIFETIME_H */
 diff --git a/mm/memcomp/load.h b/mm/memcomp/load.h
 new file mode 100644
-index 000000000..ccff6896d
+index 0000000..ccff689
 --- /dev/null
 +++ b/mm/memcomp/load.h
 @@ -0,0 +1,59 @@
@@ -6390,7 +6389,7 @@ index 000000000..ccff6896d
 +#endif /* _MM_MEMCOMP_LOAD_H */
 diff --git a/mm/memcomp/migrate.h b/mm/memcomp/migrate.h
 new file mode 100644
-index 000000000..66c06ec4d
+index 0000000..66c06ec
 --- /dev/null
 +++ b/mm/memcomp/migrate.h
 @@ -0,0 +1,152 @@
@@ -6548,7 +6547,7 @@ index 000000000..66c06ec4d
 +#endif /* _MM_MEMCOMP_MIGRATE_H */
 diff --git a/mm/memcomp/owner.h b/mm/memcomp/owner.h
 new file mode 100644
-index 000000000..2d5505fb8
+index 0000000..2d5505f
 --- /dev/null
 +++ b/mm/memcomp/owner.h
 @@ -0,0 +1,111 @@
@@ -6665,7 +6664,7 @@ index 000000000..2d5505fb8
 +#endif /* _MM_MEMCOMP_OWNER_H */
 diff --git a/mm/memcomp/payload.h b/mm/memcomp/payload.h
 new file mode 100644
-index 000000000..34ba364cf
+index 0000000..34ba364
 --- /dev/null
 +++ b/mm/memcomp/payload.h
 @@ -0,0 +1,151 @@
@@ -6822,7 +6821,7 @@ index 000000000..34ba364cf
 +#endif /* _MM_MEMCOMP_PAYLOAD_H */
 diff --git a/mm/memcomp/query.h b/mm/memcomp/query.h
 new file mode 100644
-index 000000000..467064a7a
+index 0000000..467064a
 --- /dev/null
 +++ b/mm/memcomp/query.h
 @@ -0,0 +1,187 @@
@@ -7015,7 +7014,7 @@ index 000000000..467064a7a
 +#endif /* _MM_MEMCOMP_QUERY_H */
 diff --git a/mm/memcomp/refs.h b/mm/memcomp/refs.h
 new file mode 100644
-index 000000000..c7c3b6167
+index 0000000..c7c3b61
 --- /dev/null
 +++ b/mm/memcomp/refs.h
 @@ -0,0 +1,83 @@
@@ -7104,7 +7103,7 @@ index 000000000..c7c3b6167
 +#endif /* _MM_MEMCOMP_REFS_H */
 diff --git a/mm/memcomp/resident.h b/mm/memcomp/resident.h
 new file mode 100644
-index 000000000..fad9ddb2c
+index 0000000..fad9ddb
 --- /dev/null
 +++ b/mm/memcomp/resident.h
 @@ -0,0 +1,103 @@
@@ -7213,7 +7212,7 @@ index 000000000..fad9ddb2c
 +#endif /* _MM_MEMCOMP_RESIDENT_H */
 diff --git a/mm/memcomp/scan.h b/mm/memcomp/scan.h
 new file mode 100644
-index 000000000..0a766838c
+index 0000000..0a76683
 --- /dev/null
 +++ b/mm/memcomp/scan.h
 @@ -0,0 +1,115 @@
@@ -7334,7 +7333,7 @@ index 000000000..0a766838c
 +#endif /* _MM_MEMCOMP_SCAN_H */
 diff --git a/mm/memcomp/span.h b/mm/memcomp/span.h
 new file mode 100644
-index 000000000..58524f9bc
+index 0000000..58524f9
 --- /dev/null
 +++ b/mm/memcomp/span.h
 @@ -0,0 +1,89 @@
@@ -7429,7 +7428,7 @@ index 000000000..58524f9bc
 +#endif /* _MM_MEMCOMP_SPAN_H */
 diff --git a/mm/memcomp/storage.h b/mm/memcomp/storage.h
 new file mode 100644
-index 000000000..bae605f20
+index 0000000..bae605f
 --- /dev/null
 +++ b/mm/memcomp/storage.h
 @@ -0,0 +1,963 @@
@@ -8398,7 +8397,7 @@ index 000000000..bae605f20
 +#endif /* _MM_MEMCOMP_STORAGE_H */
 diff --git a/mm/memcomp/zero.h b/mm/memcomp/zero.h
 new file mode 100644
-index 000000000..e5c5e67f1
+index 0000000..e5c5e67
 --- /dev/null
 +++ b/mm/memcomp/zero.h
 @@ -0,0 +1,205 @@
@@ -8609,7 +8608,7 @@ index 000000000..e5c5e67f1
 +#endif /* _MM_MEMCOMP_ZERO_H */
 diff --git a/mm/memcomp/zero_convert.h b/mm/memcomp/zero_convert.h
 new file mode 100644
-index 000000000..f4fa549d4
+index 0000000..f4fa549
 --- /dev/null
 +++ b/mm/memcomp/zero_convert.h
 @@ -0,0 +1,78 @@
@@ -8693,7 +8692,7 @@ index 000000000..f4fa549d4
 +#endif /* _MM_MEMCOMP_ZERO_CONVERT_H */
 diff --git a/mm/memcomp/zero_load.h b/mm/memcomp/zero_load.h
 new file mode 100644
-index 000000000..41f7af3f3
+index 0000000..41f7af3
 --- /dev/null
 +++ b/mm/memcomp/zero_load.h
 @@ -0,0 +1,71 @@
@@ -8769,7 +8768,7 @@ index 000000000..41f7af3f3
 +}
 +#endif /* _MM_MEMCOMP_ZERO_LOAD_H */
 diff --git a/mm/memory.c b/mm/memory.c
-index 7fb6f5481..894fda2ab 100644
+index ccaa30d..6c8bb6b 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -78,6 +78,7 @@
@@ -8827,7 +8826,7 @@ index 7fb6f5481..894fda2ab 100644
  	} else if (is_migration_entry(entry)) {
  		struct folio *folio = pfn_swap_entry_folio(entry);
  
-@@ -4693,7 +4727,14 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
+@@ -4697,7 +4731,14 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
  
  	entry = pte_to_swp_entry(vmf->orig_pte);
  	if (unlikely(non_swap_entry(entry))) {
@@ -8844,7 +8843,7 @@ index 7fb6f5481..894fda2ab 100644
  					     vmf->address);
  		} else if (is_device_exclusive_entry(entry)) {
 diff --git a/mm/migrate.c b/mm/migrate.c
-index 1711df153..29a23649a 100644
+index b2195ea..42e2ce1 100644
 --- a/mm/migrate.c
 +++ b/mm/migrate.c
 @@ -44,6 +44,7 @@
@@ -8882,10 +8881,10 @@ index 1711df153..29a23649a 100644
  	if (src_private)
  		folio_attach_private(dst, folio_detach_private(src));
 diff --git a/mm/rmap.c b/mm/rmap.c
-index 7be317cb3..6bf0de5aa 100644
+index d66d074..cbba56b 100644
 --- a/mm/rmap.c
 +++ b/mm/rmap.c
-@@ -75,6 +75,7 @@
+@@ -76,6 +76,7 @@
  #include <linux/userfaultfd_k.h>
  #include <linux/mm_inline.h>
  #include <linux/oom.h>
@@ -8893,7 +8892,7 @@ index 7be317cb3..6bf0de5aa 100644
  
  #include <asm/tlb.h>
  
-@@ -2115,17 +2116,26 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
+@@ -2120,17 +2121,26 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
  			dec_mm_counter(mm, mm_counter(folio));
  		} else if (folio_test_anon(folio)) {
  			swp_entry_t entry = page_swap_entry(subpage);
@@ -8921,7 +8920,7 @@ index 7be317cb3..6bf0de5aa 100644
  			/* MADV_FREE page check */
  			if (!folio_test_swapbacked(folio)) {
  				int ref_count, map_count;
-@@ -2171,7 +2181,12 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
+@@ -2176,7 +2186,12 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
  				goto discard;
  			}
  
@@ -8935,7 +8934,7 @@ index 7be317cb3..6bf0de5aa 100644
  				set_pte_at(mm, address, pvmw.pte, pteval);
  				goto walk_abort;
  			}
-@@ -2182,7 +2197,10 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
+@@ -2187,7 +2202,10 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
  			 * so we'll not check/care.
  			 */
  			if (arch_unmap_one(mm, vma, address, pteval) < 0) {
@@ -8947,7 +8946,7 @@ index 7be317cb3..6bf0de5aa 100644
  				set_pte_at(mm, address, pvmw.pte, pteval);
  				goto walk_abort;
  			}
-@@ -2190,7 +2208,10 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
+@@ -2195,7 +2213,10 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
  			/* See folio_try_share_anon_rmap(): clear PTE first. */
  			if (anon_exclusive &&
  			    folio_try_share_anon_rmap_pte(folio, subpage)) {
@@ -8960,7 +8959,7 @@ index 7be317cb3..6bf0de5aa 100644
  				goto walk_abort;
  			}
 diff --git a/mm/swapfile.c b/mm/swapfile.c
-index 19234f4bb..cd545ae62 100644
+index b9dad7c..42c1ec2 100644
 --- a/mm/swapfile.c
 +++ b/mm/swapfile.c
 @@ -43,6 +43,7 @@
@@ -8971,7 +8970,7 @@ index 19234f4bb..cd545ae62 100644
  
  #include <asm/tlbflush.h>
  #include <linux/swapops.h>
-@@ -1777,6 +1778,11 @@ void swap_free_nr(swp_entry_t entry, int nr_pages)
+@@ -1784,6 +1785,11 @@ void swap_free_nr(swp_entry_t entry, int nr_pages)
  	struct swap_info_struct *sis;
  	unsigned long offset = swp_offset(entry);
  
@@ -8983,7 +8982,7 @@ index 19234f4bb..cd545ae62 100644
  	sis = _swap_info_get(entry);
  	if (!sis)
  		return;
-@@ -1987,6 +1993,14 @@ void free_swap_and_cache_nr(swp_entry_t entry, int nr)
+@@ -1994,6 +2000,14 @@ void free_swap_and_cache_nr(swp_entry_t entry, int nr)
  	bool any_only_cache = false;
  	unsigned long offset;
  
@@ -8999,10 +8998,10 @@ index 19234f4bb..cd545ae62 100644
  	if (!si)
  		return;
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index dedade754..16b9b3595 100644
+index 37262cc..79d4495 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
-@@ -58,6 +58,9 @@
+@@ -59,6 +59,9 @@
  #include <linux/random.h>
  #include <linux/mmu_notifier.h>
  #include <linux/parser.h>
@@ -9012,7 +9011,7 @@ index dedade754..16b9b3595 100644
  
  #include <asm/tlbflush.h>
  #include <asm/div64.h>
-@@ -72,6 +75,12 @@
+@@ -73,6 +76,12 @@
  
  #define CREATE_TRACE_POINTS
  #include <trace/events/vmscan.h>
@@ -9025,7 +9024,7 @@ index dedade754..16b9b3595 100644
  
  #undef CREATE_TRACE_POINTS
  #include <trace/hooks/vmscan.h>
-@@ -195,6 +204,69 @@ struct scan_control {
+@@ -196,6 +205,69 @@ struct scan_control {
  	ANDROID_KABI_RESERVE(2);
  };
  
@@ -9095,7 +9094,7 @@ index dedade754..16b9b3595 100644
  #ifdef ARCH_HAS_PREFETCHW
  #define prefetchw_prev_lru_folio(_folio, _base, _field)			\
  	do {								\
-@@ -380,6 +452,11 @@ static inline bool can_reclaim_anon_pages(struct mem_cgroup *memcg,
+@@ -381,6 +453,11 @@ static inline bool can_reclaim_anon_pages(struct mem_cgroup *memcg,
  			goto can_demote;
  	}
  
@@ -9107,7 +9106,7 @@ index dedade754..16b9b3595 100644
  	if (memcg == NULL) {
  		/*
  		 * For non-memcg reclaim, is there
-@@ -1182,6 +1259,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1161,6 +1238,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  	while (!list_empty(folio_list)) {
  		struct address_space *mapping;
  		struct folio *folio;
@@ -9118,7 +9117,7 @@ index dedade754..16b9b3595 100644
  		enum folio_references references = FOLIOREF_RECLAIM;
  		bool dirty, writeback;
  		unsigned int nr_pages;
-@@ -1189,6 +1270,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1168,6 +1249,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  		bool activate = false;
  		bool keep = false;
  		bool try_release = false;
@@ -9129,7 +9128,7 @@ index dedade754..16b9b3595 100644
  
  		cond_resched();
  
-@@ -1382,9 +1467,108 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1361,9 +1446,108 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  		 * Lazyfree folio could be freed directly
  		 */
  		if (folio_test_anon(folio) && folio_test_swapbacked(folio)) {
@@ -9238,7 +9237,7 @@ index dedade754..16b9b3595 100644
  				if (folio_maybe_dma_pinned(folio))
  					goto keep_locked;
  				if (folio_test_large(folio)) {
-@@ -1405,6 +1589,13 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1384,6 +1568,13 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  					int __maybe_unused order = folio_order(folio);
  					bool bypass = false;
  
@@ -9252,7 +9251,7 @@ index dedade754..16b9b3595 100644
  					if (!folio_test_large(folio))
  						goto activate_locked_split;
  					trace_android_vh_split_large_folio_bypass(&bypass);
-@@ -1436,6 +1627,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1415,6 +1606,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  				 * for the folio solves the problem.
  				 */
  				folio_mark_dirty(folio);
@@ -9263,7 +9262,7 @@ index dedade754..16b9b3595 100644
  			}
  		}
  
-@@ -1459,7 +1654,6 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1438,7 +1633,6 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  			sc->nr_scanned -= (nr_pages - 1);
  			nr_pages = 1;
  		}
@@ -9271,7 +9270,7 @@ index dedade754..16b9b3595 100644
  		/*
  		 * The folio is mapped into the page tables of one or more
  		 * processes. Try to unmap it here.
-@@ -1491,8 +1685,65 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1476,8 +1670,65 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  				if (!was_swapbacked &&
  				    folio_test_swapbacked(folio))
  					stat->nr_lazyfree_fail += nr_pages;
@@ -9337,10 +9336,10 @@ index dedade754..16b9b3595 100644
  		}
  
  		/*
-@@ -1548,7 +1799,15 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
- 			 * starts and then write it out here.
- 			 */
- 			try_to_unmap_flush_dirty();
+@@ -1527,7 +1778,15 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+ 			if (!sc->may_writepage)
+ 				goto keep_locked;
+ 
 +#ifdef CONFIG_MEMCOMP
 +			{
 +				pageout_t pout;
@@ -9353,7 +9352,7 @@ index dedade754..16b9b3595 100644
  			case PAGE_KEEP:
  				goto keep_locked;
  			case PAGE_ACTIVATE:
-@@ -1589,6 +1848,9 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1568,6 +1827,9 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  				fallthrough;
  			case PAGE_CLEAN:
  				; /* try to free the folio below */
@@ -9363,7 +9362,7 @@ index dedade754..16b9b3595 100644
  			}
  		}
  
-@@ -1652,8 +1914,16 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1631,8 +1893,16 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  			count_vm_events(PGLAZYFREED, nr_pages);
  			count_memcg_folio_events(folio, PGLAZYFREED, nr_pages);
  		} else if (!mapping || !__remove_mapping(mapping, folio, true,
@@ -9380,7 +9379,7 @@ index dedade754..16b9b3595 100644
  
  		trace_android_vh_shrink_folio_lock_owner_clear(folio);
  		folio_unlock(folio);
-@@ -1682,6 +1952,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1661,6 +1931,10 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  			nr_pages = 1;
  		}
  activate_locked:
@@ -9391,7 +9390,7 @@ index dedade754..16b9b3595 100644
  		/* Not a candidate for swapping, so reclaim swap space. */
  		if (folio_test_swapcache(folio) &&
  		    (mem_cgroup_swap_full(folio) || folio_test_mlocked(folio)))
-@@ -1698,9 +1972,24 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1677,9 +1951,24 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  			count_memcg_folio_events(folio, PGACTIVATE, nr_pages);
  		}
  keep_locked:
@@ -9416,7 +9415,7 @@ index dedade754..16b9b3595 100644
  		trace_android_vh_adjust_nr_reclaimed(folio, &nr_reclaimed);
  		if (!bypass)
  			list_add(&folio->lru, &ret_folios);
-@@ -1708,7 +1997,6 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
+@@ -1687,7 +1976,6 @@ static unsigned int shrink_folio_list(struct list_head *folio_list,
  				folio_test_unevictable(folio), folio);
  	}
  	/* 'folio_list' is always empty here */
@@ -9424,7 +9423,7 @@ index dedade754..16b9b3595 100644
  	/* Migrate folios selected for demotion */
  	nr_demoted = demote_folio_list(&demote_folios, pgdat, memcg);
  	nr_reclaimed += nr_demoted;
-@@ -2760,8 +3048,14 @@ static void get_scan_count(struct lruvec *lruvec, struct scan_control *sc,
+@@ -2739,8 +3027,14 @@ static void get_scan_count(struct lruvec *lruvec, struct scan_control *sc,
  		goto out;
  	}
  
@@ -9439,7 +9438,7 @@ index dedade754..16b9b3595 100644
  		scan_balance = SCAN_FILE;
  		goto out;
  	}
-@@ -2873,6 +3167,11 @@ static bool can_age_anon_pages(struct lruvec *lruvec,
+@@ -2852,6 +3146,11 @@ static bool can_age_anon_pages(struct lruvec *lruvec,
  	if (total_swap_pages > 0)
  		return true;
  
@@ -9451,7 +9450,7 @@ index dedade754..16b9b3595 100644
  	/* Also valuable if anon pages can be demoted: */
  	return can_demote(lruvec_pgdat(lruvec)->node_id, sc,
  			  lruvec_memcg(lruvec));
-@@ -2958,11 +3257,21 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
+@@ -2937,11 +3236,21 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
  	if (swappiness == SWAPPINESS_ANON_ONLY)
  		return swappiness;
  
@@ -9474,5 +9473,4 @@ index dedade754..16b9b3595 100644
  
  	trace_android_vh_tune_swappiness(&swappiness);
 -- 
-2.50.1
-
+2.43.0

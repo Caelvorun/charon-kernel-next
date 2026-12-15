@@ -80,7 +80,7 @@ edit("ss/policydb.c", "\tif (p->allow_unknown)\n\t\tconfig |= ALLOW_UNKNOWN;\n",
      "\t\tconfig |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;\n"
      "\tif (p->android_netlink_getneigh)\n"
      "\t\tconfig |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;\n")
-# at the end: the KernelSU module reads status_page and status_lock, whose offsets stay
+# at the end: KernelSU reads status_page and status_lock, whose offsets stay
 edit("include/security.h", "\tstruct mutex policy_mutex;\n} __randomize_layout;\n",
      "\tstruct mutex policy_mutex;\n"
      "\tbool android_netlink_route;\t/* k618: Android's netlink flags (last: no offset moves) */\n"
@@ -1050,7 +1050,19 @@ if ! grep -q 'COMMAND_LINE_SIZE	4096' $CL; then
 	echo "command line size 4096"
 fi
 
-# KernelSU is not built in: the official one is a loadable module (scripts/build_ksu_lkm.sh)
+# KernelSU built in: the official one (tiann/KernelSU, src/KernelSU-LKM, scripts/fetch.sh: main's latest)
+# as drivers/kernelsu, the way its kernel/setup.sh adds it (a link, a Makefile line, its Kconfig in the
+# drivers menu); the link keeps KernelSU's own git tree, from which its Kbuild makes the version.
+# CONFIG_KSU: tools/config_gki.sh (walunt236/op13_kernel_6.18, opt/apply_inject.py)
+KSU_SRC=$ROOT/src/KernelSU-LKM/kernel
+[ -f "$KSU_SRC/Kbuild" ] || { echo "KernelSU: $KSU_SRC missing (scripts/fetch.sh)"; exit 1; }
+ln -sfn ../../KernelSU-LKM/kernel "$C/drivers/kernelsu"
+[ -f "$C/drivers/kernelsu/Kbuild" ] || { echo "KernelSU: drivers/kernelsu link broken"; exit 1; }
+grep -q 'kernelsu/' "$C/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$C/drivers/Makefile"
+grep -q 'source "drivers/kernelsu/Kconfig"' "$C/drivers/Kconfig" \
+	|| sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$C/drivers/Kconfig"
+[ "$(grep -c 'source "drivers/kernelsu/Kconfig"' "$C/drivers/Kconfig")" = 1 ] || { echo "KernelSU: Kconfig edit failed"; exit 1; }
+echo "KernelSU: $(git -C "$ROOT/src/KernelSU-LKM" describe --tags) ($(git -C "$ROOT/src/KernelSU-LKM" rev-parse --short HEAD)) built in as drivers/kernelsu"
 
 # f2fs: the tracepoints the OnePlus 13's io_metrics (oplus_bsp_storage_io_metrics) probes, exported --
 # ACK 6.18 exports none, its build failed at modpost and the OnePlus 15's copy, without the f2fs

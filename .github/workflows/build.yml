@@ -14,6 +14,10 @@ on:
         description: Performance tuning (perf/, tools/perf_tune.py; from walunt236/op13_kernel_6.18)
         type: boolean
         default: true
+      memcomp:
+        description: memcomp in place of zram (perf/memcomp, from walunt236; experimental, needs perf)
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -29,6 +33,7 @@ jobs:
       CCACHE_COMPRESS: 'true'
       OP13_LOGGER: ${{ inputs.logger && '1' || '0' }}
       OP13_PERF: ${{ inputs.perf && '1' || '0' }}
+      OP13_MEMCOMP: ${{ inputs.memcomp && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
 

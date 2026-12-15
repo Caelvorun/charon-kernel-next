@@ -113,6 +113,14 @@ DROP="governor_msm_adreno_tz governor_gpubw_mon"
 # changed: sheaves, barn) and hooks kmalloc_slab when it loads (kmalloc_debug=1): slab corruption.
 # Nothing depends on it (walunt236/op13_kernel_6.18, 53d169b)
 DROP="$DROP oplus_bsp_memleak_detect"
+# and the modules the OnePlus 13 never loads (device/op13/mods-drop.txt, env.sh's mods_drop)
+n=0; sz=0
+for d in $(mods_drop); do
+	[ -f "$K/$d.ko" ] || continue
+	n=$((n + 1)); sz=$((sz + $(stat -c %s "$K/$d.ko")))
+	DROP="$DROP $d"
+done
+echo "build_bootimg: $n modules left out (device/op13/mods-drop.txt), $((sz / 1048576)) MB"
 for d in $DROP; do rm -f "$K/$d.ko"; done
 # modules the boot cannot do without: a techpack that failed to link leaves them out without stopping
 # its build (test-26 lost securemsm and msm_drm that way, and with them KeyMint and the display);

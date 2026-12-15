@@ -53,6 +53,14 @@ mkdir -p "$HAVE"
 for f in $(find "$S" "$ROOT/out/gki-staging" "$ROOT/out/tpmods" "$ROOT/out/oplusmods" "$ROOT/out/extramods" -name '*.ko' 2>/dev/null); do
 	: > "$HAVE/$(basename "$f")"
 done
+# nor the modules left out (device/op13/mods-drop.txt, env.sh's mods_drop), counted as had -- but
+# oplus_lock_torture, whose second chance builds it anyway (build_bootimg.sh leaves it out)
+MODS_DROP=$(mods_drop)
+for d in $MODS_DROP; do
+	[ "$d" = oplus_lock_torture ] && continue
+	: > "$HAVE/$d.ko"
+done
+echo "build_vendor: left out (device/op13/mods-drop.txt): $MODS_DROP" | tee -a "$LOG/summary.txt"
 SYMS="$S/Module.symvers $(ls "$ROOT"/out/tp-log/*.symvers "$ROOT"/out/oplus/*/Module.symvers "$ROOT"/out/extra/*/Module.symvers 2>/dev/null | tr '\n' ' ')"
 # the OnePlus 13 vendor kernel's device-tree bindings (the other chipsets' clocks), after every other
 # header: only those, its linux/ headers are 6.6's
@@ -678,6 +686,8 @@ if [ -f "$ROOT/out/waltmods/sched-walt.ko" ]; then
 fi
 
 n=$(still_wanted "$LOG/failed.txt")
+# (a member left out, oplus_bsp_hybridswap_zram with memcomp, is not one)
+for d in $MODS_DROP; do sed -i "/^$d\$/d" "$W/sg-held.txt"; done
 # the scheduler group's members held out of pass 2 and still not built
 for m in $(cat "$W/sg-held.txt"); do
 	[ -f "$OUTM/$m.ko" ] || { echo "$m.ko" >> "$LOG/failed.txt"; n=$((n + 1)); }

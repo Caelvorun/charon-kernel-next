@@ -194,6 +194,20 @@ EDITS = [
     ("sys-memstat.c",
      "\tdir_entry = mtrack_procs[MTRACK_ASHMEM];\n\tif (dir_entry)\n\t\tcreate_ashmem_procfs(dir_entry);\n",
      "\t/* op13: no ashmem statistics on 6.18's Rust ashmem (scripts/oplus_fix.py) */\n"),
+    # 6.18's Rust ashmem stores a Rust object in file->private_data, NOT C struct ashmem_area.
+    # Without neutralizing is_ashmem_file() in memstat.h, lowmem-dbg.c (iter_ashmem) and
+    # proc-memstat.c dereference private_data as struct ashmem_area* under low memory and panic.
+    ("memstat.h",
+     "extern inline int is_ashmem_file(struct file *file);\n"
+     "#ifndef CONFIG_ASHMEM\n"
+     "static inline int is_ashmem_file(struct file *file)\n"
+     "{\n"
+     "\treturn false;\n"
+     "}\n"
+     "#endif /* CONFIG_ASHMEM */\n",
+     "/* op13: 6.18 ashmem is Rust; never deref file->private_data as C struct ashmem_area */\n"
+     "#undef is_ashmem_file\n"
+     "#define is_ashmem_file(file) (0)\n"),
     # android_vh_do_futex gained the futex address first (6.12 ACK); the handler does not use it
     ("futex.c",
      "static void android_vh_do_futex_handler(void *unused, int cmd,",

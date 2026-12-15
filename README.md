@@ -8,7 +8,7 @@ A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdra
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750) |
 | **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 |
-| **Kernel** | ACK `android17-6.18-lts`, its latest commit at build time (from test-89 on; 6.18.67 up to test-88), built with LLVM 22 |
+| **Kernel** | ACK `android17-6.18-lts` at 6.18.67 (6.18.68 from test-89 on), built with LLVM 22 |
 | **Root** | Official [KernelSU](https://github.com/tiann/KernelSU), built into the kernel (from test-89 on) |
 | **Downloads** | [Releases](https://github.com/palazik/op13_kernel_6.18/releases) |
 
@@ -111,7 +111,7 @@ From test-81 on, the kernel is built with the performance tuning from [walunt236
 | Drivers left out (from test-89 on) | 45 modules the OnePlus 13 never loads ([`device/op13/mods-drop.txt`](device/op13/mods-drop.txt)): the Wi-Fi drivers for other chips (47 MB), `icnss2`, other chipsets' clocks and pins, CAN, 6LoWPAN, 802.15.4, MACsec, and debug modules |
 | Overhead | Debug and hardening options with a cost on hot paths off (UBSAN, `FORTIFY_SOURCE`, list hardening, KFENCE sampling, `init_on_alloc`, page shuffling, the usercopy checks), a larger SELinux access cache, other CPUs' errata, and subsystems nothing on the phone loads |
 
-Also from the fork: KernelSU built in and every source at its latest commit (test-89 on); and, off by default, memcomp ([`perf/memcomp`](perf/memcomp)), which keeps reclaimed memory compressed in RAM in place of zram (the workflow's `memcomp` input; experimental). Left out from the fork: ThinLTO (its links ran GitHub's 16 GB runner out of memory three times, even with 32 GB of swap; module symbol versions stay on with it gone), instrumented PGO (it needs a profile recorded on the phone), lazy IOMMU flushing (the stock kernel flushes strictly, and mobile data runs through the SMMU), the LZ4-compressed driver layer (zstd keeps `boot-full` well inside the 96 MB partition), its drop of `oplus_bsp_sched_ext` (HMBird II's driver here), and its build and CI changes. Its ADIOS and BBRv3 patches are rebased onto 6.18.67. NoMount and tmpfs extended attributes aren't part of the tuning: every build has them.
+Also from the fork: KernelSU built in and every source but the kernel itself at its latest commit (test-89 on); and, off by default, memcomp ([`perf/memcomp`](perf/memcomp)), which keeps reclaimed memory compressed in RAM in place of zram (the workflow's `memcomp` input; experimental). Left out from the fork: ThinLTO (its links ran GitHub's 16 GB runner out of memory three times, even with 32 GB of swap; module symbol versions stay on with it gone), instrumented PGO (it needs a profile recorded on the phone), lazy IOMMU flushing (the stock kernel flushes strictly, and mobile data runs through the SMMU), the LZ4-compressed driver layer (zstd keeps `boot-full` well inside the 96 MB partition), its drop of `oplus_bsp_sched_ext` (HMBird II's driver here), and its build and CI changes. Its ADIOS and BBRv3 patches are rebased onto 6.18.67. NoMount and tmpfs extended attributes aren't part of the tuning: every build has them.
 
 ### Notable fixes
 
@@ -138,7 +138,7 @@ Also from the fork: KernelSU built in and every source at its latest commit (tes
 Builds run in [GitHub Actions](https://github.com/palazik/op13_kernel_6.18/actions), started by hand (`gh workflow run build.yml --ref dev`); about 35 minutes with a warm cache. To build locally on an x86_64 or arm64 Linux host with LLVM 22:
 
 ```bash
-bash scripts/fetch.sh         # all sources at their latest commits (src/pins.lock records them)
+bash scripts/fetch.sh         # the kernel at its pinned commit, the other sources at their latest (src/pins.lock)
 bash scripts/get_clang.sh     # optional on x86_64: Google's clang instead of the system's
 bash scripts/build_gki.sh     # kernel
 bash scripts/build_soc.sh     # SoC drivers

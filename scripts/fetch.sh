@@ -7,6 +7,8 @@ cd "$ROOT"
 # Every input follows its latest commit, resolved when the build starts (resolve below; the commits a
 # build used are in src/pins.lock, which the workflow keeps with the logs). Ported from
 # walunt236/op13_kernel_6.18 (opt/pins.py, opt/pins.conf). How each one follows:
+#   commit:<id>          that commit, pinned: the kernel itself (every upstream merge brings hundreds
+#                        of changes; it moves only when its pin does)
 #   branch:<name>        the branch's latest commit
 #   tag:<pattern>        the highest version among the matching tags
 #   ref8550:<file>:<key> the commit the reference port (ref_8550, resolved first) records in its
@@ -15,8 +17,9 @@ cd "$ROOT"
 # path | url | how [| mirror: the same repository elsewhere, tried when url does not answer]
 REF_INPUT="ref_8550|https://github.com/JiaqiLi404/android_kernel_618_for_sm8550.git|branch:main"
 INPUTS=(
-	# ACK android17-6.18-lts: LTS and security merges every week
-	"src/common|https://android.googlesource.com/kernel/common|branch:android17-6.18-lts"
+	# ACK android17-6.18-lts, pinned: "Merge 6.18.68 into android17-6.18-lts" (before: 6.18.67, 3a182c7628ca;
+	# 6.18.65, c22205f6c5bc; android17-6.18 at 6.18.32, ff4a6c3bb0f4)
+	"src/common|https://android.googlesource.com/kernel/common|commit:32ad3c73f56946fe24e5d5c8a52c197b171d0692"
 	"src/soc|https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git|ref8550:provenance/soc-baseline.json:upstream_revision"
 	"src/mods8850|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850.git|ref8550:provenance/upstreams.json:qualcomm-modules"
 	"src/mods8750|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750.git|branch:oneplus/sm8750_b_16.0.0_oneplus_13"
@@ -41,6 +44,8 @@ mkdir -p src && : > "$LOCK"
 resolve() {
 	local url=$1 how=$2 mirror=$3 kind=${2%%:*} arg=${2#*:} u sha
 	case $kind in
+	commit)
+		sha=$arg ;;
 	branch)
 		for u in "$url" $mirror; do
 			sha=$(timeout 90 git ls-remote "$u" "refs/heads/$arg" 2> /dev/null | cut -f1)

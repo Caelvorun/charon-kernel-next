@@ -17,6 +17,12 @@ INPUTS=(
 	# Qualcomm's goodix_ts and atmel_mxt_ts): tag LA.VENDOR.15.4.0.r1-21700-pakala.QSSI16.0 (SM8750).
 # CodeLinaro was unreachable for hours (2026-12-10): the same commit is in a GitHub repository that
 # merged touch-drivers with its history (a commit id names its content, so it is the same tree)
+	# HMBird II, OnePlus' sched_ext scheduler driver (GPL-2.0): OnePlus' own release of it (the OnePlus
+	# 15's oplus_bsp_sched_ext, OnePlusOSS) ported to 6.18 and ColorOS 17 by Shaosu, with its two GKI
+	# patches (tools/prep_common.sh) and its WALT / sched_assist fixes (scripts/walt_fix.py,
+	# scripts/oplus_fix.py). Kernel side only: the scheduler itself is OnePlus' user-space plugin
+	# (libhmbirdm.so), which is not part of this kernel and not distributed with it
+	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|32a0b0273db9384a32d97da8629c2b2e2e248566"
 	"src/touch-drivers|https://git.codelinaro.org/clo/la/platform/vendor/opensource/touch-drivers.git|f76c4b66c30efea9b43a604143bbbec6b75089c4|https://github.com/Crisp-los/android_kernel_xiaomi_sm8750-modules.git"
 )
 

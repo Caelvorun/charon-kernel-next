@@ -832,6 +832,24 @@ EDITS = [
     ("sched/sched_assist/sa_common.h",
      "bool task_is_runnable(struct task_struct *task);\n",
      "bool oplus_task_is_runnable(struct task_struct *task);\t/* op13 */\n"),
+    # sched_ext (HMBird II): its tasks have priorities in the fair range too, and sched_assist and
+    # locking_strategy must not treat them as fair-class tasks (their UX and locking lists handed them
+    # to pick_next_task_fair(): __rb_erase_color NULL dereference). From Shaosu's HMBird II port
+    # (JlANBA/op13_hmbird_II_6.18)
+    ("sched/sched_assist/sa_common.h",
+     "static inline bool test_task_is_fair(struct task_struct *task)\n{\n"
+     "\tDEBUG_BUG_ON(!task);\n\n"
+     "\t/* valid CFS priority is MAX_RT_PRIO..MAX_PRIO-1 */\n",
+     "#ifdef CONFIG_SCHED_CLASS_EXT\n"
+     "extern const struct sched_class ext_sched_class;\n"
+     "#endif\n"
+     "static inline bool test_task_is_fair(struct task_struct *task)\n{\n"
+     "\tDEBUG_BUG_ON(!task);\n\n"
+     "#ifdef CONFIG_SCHED_CLASS_EXT\n"
+     "\tif (unlikely(task->sched_class == &ext_sched_class))\n"
+     "\t\treturn false;\n"
+     "#endif\n"
+     "\t/* valid CFS priority is MAX_RT_PRIO..MAX_PRIO-1 */\n"),
     ("sched/sched_assist/sa_balance.c",
      "if (!task_is_runnable(task))",
      "if (!oplus_task_is_runnable(task))"),

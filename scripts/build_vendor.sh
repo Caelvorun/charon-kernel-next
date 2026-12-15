@@ -599,7 +599,7 @@ fi
 set +e
 bash "$ROOT/scripts/build_walt.sh" > "$LOG/walt.txt" 2>&1
 set -e
-grep '^build_walt: ' "$LOG/walt.txt" | tee -a "$LOG/summary.txt" || true
+grep -E '^build_walt: |: (fatal )?error: |^ERROR: modpost' "$LOG/walt.txt" | tee -a "$LOG/summary.txt" || true
 WSYMS=
 [ -f "$ROOT/out/waltmods/sched-walt.ko" ] && WSYMS=$(find "$ROOT/out/walt" -name Module.symvers | tr '\n' ' ')
 SYMS="$SYMS $WSYMS"
@@ -667,6 +667,15 @@ for round in 1 2; do
 	retry_round "second chance round $round" "$P1" ${P2:+"$P2"}
 	[ "$again" -eq 1 ] || break
 done
+
+# HMBird II's oplus_bsp_sched_ext (scripts/build_walt.sh hmbird), with WALT: it links against
+# oplus_locking_strategy (g_opt_enable), which the OnePlus 13's tree builds only in the second chances
+if [ -f "$ROOT/out/waltmods/sched-walt.ko" ]; then
+	set +e
+	bash "$ROOT/scripts/build_walt.sh" hmbird > "$LOG/hmbird.txt" 2>&1
+	set -e
+	grep -E '^build_walt: |: (fatal )?error: |^ERROR: modpost' "$LOG/hmbird.txt" | tee -a "$LOG/summary.txt" || true
+fi
 
 n=$(still_wanted "$LOG/failed.txt")
 # the scheduler group's members held out of pass 2 and still not built

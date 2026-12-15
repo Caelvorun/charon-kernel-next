@@ -2,7 +2,7 @@
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-86** (2026-12-12) on 6.18.67, with the performance tuning, NoMount and the official KernelSU. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
+**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-88** (2026-12-13) on 6.18.67, with the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side, the performance tuning, NoMount and the official KernelSU. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
 
 | | |
 |:--|:--|
@@ -14,15 +14,16 @@ A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdra
 
 ## Features
 
-Everything below works on test-86.
+Everything below works on test-88.
 
 - **Display and touch** — the OnePlus 13's own display driver with OnePlus' display extension: brightness, AOD and full-screen AOD
 - **GPU** — Adreno 830, the OnePlus 13's GPU configuration, with GPU frequency scaling (`msm-adreno-tz`); screenshots and screen effects work
 - **Video** — hardware encoding and decoding: screen recording, camera recording, video playback, Dolby Vision
 - **Camera** — photos, video, flashlight, face unlock
-- **Connectivity** — Wi-Fi, mobile data, adb over USB
+- **Connectivity** — Wi-Fi (the OnePlus 13's own driver from test-87 on), mobile data, adb over USB
 - **Fingerprint** — under-display fingerprint (FOD)
 - **Scheduler** — Qualcomm's WALT scheduler and `walt` CPU governor, with OnePlus' scheduler modules (`sched_assist` and its group) and CPU close loop
+- **HMBird II, kernel side** (from test-88 on) — OnePlus' `sched_ext` scheduler driver (`oplus_bsp_sched_ext`, the OnePlus 15's, ported to 6.18 by Shaosu) with its kernel patches, in place of the OnePlus 13's `/proc`-only stub. The scheduler itself is a ColorOS plugin (`libhmbirdm.so`) that OnePlus ships only on its 6.12 phones, not in the OnePlus 13's ROM, and it isn't part of this kernel; without it the driver stays idle and the phone schedules with WALT as before
 - **GEAS** — OnePlus' frame-aware performance controller for games, with its DDR and LLCC voting in the SoC's `bwmon` and `memlat` and its tuning files in `/proc/sys/geas`
 - **Memory** — OnePlus' hybridswap and zram tuning, and the UX memory pool (`uxmem_opt`) ColorOS 17 uses
 - **Battery and heat** — the phone suspends normally; testers report good standby drain and no overheating
@@ -32,7 +33,7 @@ Everything below works on test-86.
 
 ## Known issues
 
-None known on test-86.
+None known on test-88.
 
 Each release's notes list what changed and anything known to be broken in that build.
 
@@ -131,6 +132,7 @@ Left out from the fork: ThinLTO (its links ran GitHub's 16 GB runner out of memo
 | GPU frequency | The SoC's own copies of the GPU governors registered `msm-adreno-tz` before the GPU driver, whose built-in one then failed: the GPU stayed at its boot frequency | The SoC's copies left out; the GPU driver's governor scales the GPU (test-71) |
 | Flashing | A flashed `boot-full` stopped in fastboot (no AVB footer), then, with a footer, at the ColorOS logo before restarting into recovery: without boot's OS version and patch level in the footer, the phone's keystore saw a downgrade and wouldn't unlock `/data` | The AVB footer with the stock `boot`'s values; avbtool pinned and checked (test-86, values from [walunt236](https://github.com/walunt236/op13_kernel_6.18)) |
 | Privacy | 6.18 dropped Android's netlink permission patches, so any app could read the Wi-Fi MAC and the LAN's neighbours; and a FUSE path with an invisible character in `Android/data` got past MediaProvider's checks, so apps could test which packages are installed | Android's netlink checks ported back; such FUSE names are refused in the kernel (test-82) |
+| Wi-Fi | The OnePlus 13's own Wi-Fi driver (`qcacld`) didn't compile on 6.18 (three 6.13 interface changes), so the OnePlus 15's ran: a newer driver than the OnePlus 13's firmware and Wi-Fi configuration were made for, suspected in the failed suspends of [#5](https://github.com/palazik/op13_kernel_6.18/issues/5) | The OnePlus 13's builds again (test-87) |
 | Reboot | The Wi-Fi platform driver (`cnss2`, the OnePlus 13's) calls the Wi-Fi driver (`qcacld`, the OnePlus 15's) through a callback the two trees declare with different types (`uint32_t` and an enum). Same ABI, so nothing warned, but kCFI hashes the type: every reboot, and every Wi-Fi firmware recovery, panicked | Both sides declare it with the Wi-Fi driver's type, and the build fails if that driver's callback changes again (test-81, from [walunt236](https://github.com/walunt236/op13_kernel_6.18)) |
 
 ## Building
@@ -175,6 +177,7 @@ Each CI run produces three images in its artifacts. Only `boot-full` is released
 - **Google** — [Android Common Kernel](https://android.googlesource.com/kernel/common), [clang](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86) and [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg).
 - **[JlANBA/op13_kernel_6.18](https://github.com/JlANBA/op13_kernel_6.18)** — the fix that makes `boot-full.img` flashable (a zstd-compressed driver layer that fits the 96 MB boot partition, and GKI's own kernel command line kept), the boot options built into the kernel as well as the image's header, and the official KernelSU module build (`scripts/build_ksu_lkm.sh`).
 - **[walunt236/op13_kernel_6.18](https://github.com/walunt236/op13_kernel_6.18)** — the performance tuning ([`perf/`](perf), [`tools/perf_tune.py`](tools/perf_tune.py)): its configuration, source changes, AutoFDO profile and NEON LZ4; the OnePlus 13's own `rmnet_shs`, `mm_osvelte`, `shutdown_detect` and `io_metrics` building again, the check for OnePlus 15 fallbacks and the check that the drivers' fixes landed; the charger's `/proc/charger/plc` and the display's vblank warnings gone, OnePlus drivers' log floods rate-limited (`scripts/vendor_fix.py`) and binder's -EAGAIN no longer logged as an error; the reboot panic (the Wi-Fi callback's kCFI type); the page-fault retry under the per-VMA lock; the netfilter extras (TTL/hop-limit rewriting, IPv6 NAT, ipset, addrtype); the flashable image's AVB properties (the stock boot's OS version and patch level); `k618_load` and `k618_probe` fixes (a stack over-read, a leak, unload and log races); and the fixed build locale (`LC_ALL` in `scripts/env.sh`).
+- **Shaosu ([JlANBA/op13_hmbird_II_6.18](https://github.com/JlANBA/op13_hmbird_II_6.18))** — HMBird II's kernel side on 6.18: OnePlus' `oplus_bsp_sched_ext` ported from the OnePlus 15, its two kernel patches (BPF verifier, CFS guards) and its WALT and `sched_assist` fixes.
 - **[maxsteeel/nomount](https://github.com/maxsteeel/nomount)** — NoMount, built in.
 - **[firelzrd/adios](https://github.com/firelzrd/adios)** (Masahito Suzuki) — the ADIOS I/O scheduler; **[google/bbr](https://github.com/google/bbr)** — BBRv3.
 - **[palazik/android_kernel_common_oneplus_sm8750](https://github.com/palazik/android_kernel_common_oneplus_sm8750)** — the OnePlus 13 6.6 kernel this port starts from.

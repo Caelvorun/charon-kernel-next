@@ -1101,6 +1101,21 @@ fi
 [ "$(grep -c 'source "fs/nomount/Kconfig"' "$C/fs/Kconfig")" = 1 ] || { echo "NoMount: Kconfig edit failed"; exit 1; }
 echo "NoMount: $(git -C "$ROOT/src/nomount" describe --tags) as fs/nomount"
 
+# HMBird II's GKI patches (src/hmbird, scripts/fetch.sh pins it; Shaosu's): the BPF verifier treats
+# struct rq's donor/curr/idle as RCU-protected task pointers and, after 8 rounds of an iterator loop,
+# widens its scalars even when marked precise -- OnePlus' HMBird programs read the run queue's tasks
+# and loop over CPUs, and 6.18's verifier refused them; fair.c's vendor pick and newidle hooks
+# (OnePlus' sched_assist, written for 6.6) no longer hand a sched_ext task to the fair class, nor
+# retry for ever while sched_ext tasks are queued. Both only matter once a sched_ext scheduler is
+# loaded. Applied once (a patch that applies in reverse is in)
+for p in "$ROOT"/src/hmbird/patches/hmbird-ii/*.patch; do
+	[ -f "$p" ] || { echo "HMBird: no patches in src/hmbird (scripts/fetch.sh)"; exit 1; }
+	git -C "$C" apply --reverse --check "$p" 2> /dev/null && continue
+	git -C "$C" apply --check "$p" || { echo "HMBird: $(basename "$p") does not apply"; exit 1; }
+	git -C "$C" apply "$p"
+	echo "HMBird: $(basename "$p")"
+done
+
 # the performance tuning (above)
 [ "$PERF" = 1 ] && python3 -I "$ROOT/tools/perf_tune.py" "$C" "$ROOT/perf"
 

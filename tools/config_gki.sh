@@ -54,8 +54,7 @@ $C/scripts/config --file "$O/.config" $args -d STATIC_USERMODEHELPER \
 	-d HWMON -d CORESIGHT -e PID_IN_CONTEXTIDR -e CMDLINE_EXTEND -e NOMOUNT -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
 	$(printf -- '-e %s ' $NF_SW) \
 	--set-str LOCALVERSION "$KNAME" -d LOCALVERSION_AUTO
-# The performance tuning's configuration (perf/gki.conf, OP13_PERF=1, the default): module BTF off
-# among it, so MODULE_ALLOW_BTF_MISMATCH is not checked then
+# The performance tuning's configuration (perf/gki.conf, OP13_PERF=1, the default)
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PERF=${OP13_PERF:-1}
 PERF_SW=
@@ -63,7 +62,6 @@ PERF_SW=
 [ -n "$PERF_SW" ] && $C/scripts/config --file "$O/.config" $PERF_SW
 $M olddefconfig >> "$O/../gki-config.log" 2>&1
 CHECK="MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND NOMOUNT TMPFS_XATTR TMPFS_POSIX_ACL $NF_SW"
-[ "$PERF" = 1 ] && CHECK=$(echo " $CHECK " | sed -e 's/ MODULE_ALLOW_BTF_MISMATCH / /')
 for c in $CHECK; do
 	grep -q "^CONFIG_$c=y" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }
 done

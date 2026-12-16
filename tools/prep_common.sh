@@ -1113,6 +1113,23 @@ fi
 [ "$(grep -c 'source "fs/nomount/Kconfig"' "$C/fs/Kconfig")" = 1 ] || { echo "NoMount: Kconfig edit failed"; exit 1; }
 echo "NoMount: $(git -C "$ROOT/src/nomount" describe --tags) as fs/nomount"
 
+# fgetpriority built in (src/fgetpriority, scripts/fetch.sh; Shaosu's integration, JlANBA/op13_kernel_6.18
+# 1e72ba2) as drivers/fgetpriority; CONFIG_FGETPRIORITY in tools/config_gki.sh. An app asking for
+# another user's priority (getpriority/setpriority/ioprio_* with PRIO_USER / IOPRIO_WHO_USER) is told no
+# such user has processes: those calls told apps which other apps were installed and running (root
+# managers among them). At boot it redirects the four syscalls' calls to find_user(), kprobes failing that
+FGP_SRC=$ROOT/src/fgetpriority/kernel
+[ -f "$FGP_SRC/Kconfig" ] || { echo "fgetpriority: $FGP_SRC missing (scripts/fetch.sh)"; exit 1; }
+ln -sfn ../../fgetpriority/kernel "$C/drivers/fgetpriority"
+[ -f "$C/drivers/fgetpriority/Kconfig" ] || { echo "fgetpriority: drivers/fgetpriority link broken"; exit 1; }
+grep -q 'fgetpriority/' "$C/drivers/Makefile" || printf '\nobj-$(CONFIG_FGETPRIORITY) += fgetpriority/\n' >> "$C/drivers/Makefile"
+if ! grep -q 'source "drivers/fgetpriority/Kconfig"' "$C/drivers/Kconfig"; then
+	n=$(grep -n '^endmenu' "$C/drivers/Kconfig" | tail -1 | cut -d: -f1)
+	sed -i "${n}i source \"drivers/fgetpriority/Kconfig\"" "$C/drivers/Kconfig"
+fi
+[ "$(grep -c 'source "drivers/fgetpriority/Kconfig"' "$C/drivers/Kconfig")" = 1 ] || { echo "fgetpriority: Kconfig edit failed"; exit 1; }
+echo "fgetpriority: $(git -C "$ROOT/src/fgetpriority" rev-parse --short HEAD) as drivers/fgetpriority"
+
 # HMBird II's GKI patches (src/hmbird, scripts/fetch.sh pins it; Shaosu's): the BPF verifier treats
 # struct rq's donor/curr/idle as RCU-protected task pointers and, after 8 rounds of an iterator loop,
 # widens its scalars even when marked precise -- OnePlus' HMBird programs read the run queue's tasks

@@ -30,6 +30,9 @@ INPUTS=(
 	# scripts/oplus_fix.py). Kernel side only: the scheduler itself is OnePlus' user-space plugin
 	# (libhmbirdm.so), which is not part of this kernel and not distributed with it
 	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|branch:main"
+	# fgetpriority (aerath-stuff/fgetpriority, GPL-2.0), built in (tools/prep_common.sh: drivers/fgetpriority):
+	# apps can no longer probe other apps' UIDs with getpriority/setpriority/ioprio_get/ioprio_set
+	"src/fgetpriority|https://github.com/aerath-stuff/fgetpriority.git|branch:master"
 	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
 	# Qualcomm's goodix_ts and atmel_mxt_ts): the latest SM8750 release tag. CodeLinaro was unreachable
 	# for hours once (2026-12-10): then the tags of a GitHub repository that merged touch-drivers with

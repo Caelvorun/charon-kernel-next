@@ -74,10 +74,10 @@ s = s[:a] + """int charon_sddc_record_read(struct charon_sddc_record *record,
 """ + s[b:]
 c.write_text(s)
 PY
-cp "$ROOT/tools/charon_mc_sddc."{c,h} "$ROOT/tools/charon_mc_sddc_test.c" "$C/mm/charon_sddc/"
+cp "$ROOT/tools/charon_mc_sddc."{c,h} "$ROOT/tools/charon_mc_sddc_test.c" "$ROOT/tools/charon_mc_zs_test.c" "$C/mm/charon_sddc/"
 cat > "$C/mm/charon_sddc/Makefile" <<'MAKE'
 obj-y += charon_sddc_delta.o charon_sddc_signature.o charon_sddc_pool.o charon_sddc_record.o charon_mc_sddc.o
-obj-$(CONFIG_CHARON_MC_SDDC_KUNIT_TEST) += charon_sddc_record_test.o charon_mc_sddc_test.o
+obj-$(CONFIG_CHARON_MC_SDDC_KUNIT_TEST) += charon_sddc_record_test.o charon_mc_sddc_test.o charon_mc_zs_test.o
 MAKE
 printf '\nobj-$(CONFIG_CHARON_MC_SDDC) += charon_sddc/\n' >> "$C/mm/Makefile"
 cat >> "$C/mm/Kconfig" <<'KCONFIG'
@@ -104,7 +104,7 @@ done
 grep -qx 'CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4"' "$O/.config"
 ! grep -Eq '^CONFIG_(ZRAM|ZSWAP)=[ym]' "$O/.config"
 "${KMAKE[@]}" "${AFDO[@]}" -j"$J" mm/charon_sddc/ > "$REPORT/objects.log" 2>&1 || { tail -100 "$REPORT/objects.log"; exit 1; }
-for o in charon_sddc_delta charon_sddc_signature charon_sddc_pool charon_sddc_record charon_mc_sddc charon_sddc_record_test charon_mc_sddc_test; do
+for o in charon_sddc_delta charon_sddc_signature charon_sddc_pool charon_sddc_record charon_mc_sddc charon_sddc_record_test charon_mc_sddc_test charon_mc_zs_test; do
     test -s "$O/mm/charon_sddc/$o.o"
     sha256sum "$O/mm/charon_sddc/$o.o" >> "$REPORT/object-hashes.txt"
 done

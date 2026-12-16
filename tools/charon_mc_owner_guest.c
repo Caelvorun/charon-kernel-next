@@ -2,6 +2,7 @@
 /* Isolated QEMU PID 1: exercise the actual memcomp reclaim and restore path. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +49,36 @@ static int owner_read(struct owner_mc *s)
     return n == 5 ? 0 : -1;
 }
 
+/* mincore treats special non-swap entries as resident. Pagemap flags
+ * distinguish an actual non-present swap PTE from a mapped resident page.
+ * Do not read or disclose PFNs or swap offsets. */
+static int pte_count(const void *addr, unsigned int *present, unsigned int *swapped)
+{
+    uint64_t entries[256];
+    const off_t start = (off_t)((uintptr_t)addr / PAGE) * sizeof(uint64_t);
+    int fd = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    *present = *swapped = 0;
+    for (size_t i = 0; i < BYTES / PAGE; i += 256) {
+        size_t count = BYTES / PAGE - i;
+        if (count > 256) count = 256;
+        size_t bytes = count * sizeof(uint64_t);
+        if (pread(fd, entries, bytes, start + (off_t)(i * sizeof(uint64_t))) != (ssize_t)bytes) {
+            close(fd);
+            return -1;
+        }
+        for (size_t j = 0; j < count; j++) {
+            int p = !!(entries[j] & (UINT64_C(1) << 63));
+            int w = !!(entries[j] & (UINT64_C(1) << 62));
+            if (p && w) { close(fd); return -1; }
+            *present += p;
+            *swapped += w;
+        }
+    }
+    close(fd);
+    return 0;
+}
+
 static unsigned char pattern(size_t i)
 {
     /* Vary by page and byte position; do not produce a same-filled page. */
@@ -70,8 +101,8 @@ int main(void)
     struct owner_mc initial, stored, end;
     unsigned char *p;
     FILE *f;
-    int i, nonresident = 0;
-    unsigned char vec[BYTES / PAGE];
+    int i;
+    unsigned int present, swapped, reclaimed;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if ((mkdir("/proc", 0755) && errno != EEXIST) ||
@@ -105,6 +136,7 @@ int main(void)
     if (p == MAP_FAILED) finish(0);
     if (madvise(p, BYTES, MADV_NOHUGEPAGE)) { perror("NOHUGEPAGE"); finish(0); }
     for (size_t j = 0; j < BYTES; j++) p[j] = pattern(j);
+    if (pte_count(p, &present, &swapped) || present != BYTES / PAGE || swapped) finish(0);
     if (stat_read(&before) || owner_read(&initial)) finish(0);
     if (madvise(p, BYTES, MADV_COLD)) { perror("COLD"); finish(0); }
     for (i = 0; i < 5; i++) {
@@ -113,18 +145,20 @@ int main(void)
         if (stat_read(&after)) finish(0);
         if (after.stored > before.stored && after.compressed > before.compressed) break;
     }
-    if (mincore(p, BYTES, vec)) { perror("mincore"); finish(0); }
-    for (size_t j = 0; j < BYTES/PAGE; j++) if (!(vec[j] & 1)) nonresident++;
-    printf("CHARON_RECLAIM before=%llu,%llu,%llu after=%llu,%llu,%llu nonresident=%d\n",
+    if (pte_count(p, &present, &swapped)) { perror("pagemap"); finish(0); }
+    reclaimed = swapped;
+    printf("CHARON_RECLAIM before=%llu,%llu,%llu after=%llu,%llu,%llu present=%u swap_pte=%u\n",
         before.stored, before.compressed, before.pool, after.stored,
-        after.compressed, after.pool, nonresident);
-    if (i == 5 || !nonresident) finish(0);
+        after.compressed, after.pool, present, swapped);
+    if (i == 5 || !reclaimed || present + swapped != BYTES / PAGE) finish(0);
     if (owner_read(&stored) || stored.publish <= initial.publish) finish(0);
     for (size_t j = 0; j < BYTES; j++)
         if (p[j] != pattern(j)) {
             printf("CHARON_CORRUPTION offset=%zu\n", j);
             finish(0);
         }
+    if (pte_count(p, &present, &swapped) || present != BYTES / PAGE || swapped) finish(0);
+    printf("CHARON_PTE_RESTORED reclaimed=%u present=%u swapped=%u\n", reclaimed, present, swapped);
     printf("CHARON_RESTORE bytes=%lu exact=1\n", BYTES);
     if (munmap(p, BYTES)) finish(0);
     for (i = 0; i < 5; i++) {

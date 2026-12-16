@@ -50,7 +50,9 @@ int main(void)
 {
     struct stats before = {0}, after = {0}, restored = {0};
     char compressor[64] = {0};
-    unsigned char *buf, *vec;
+    unsigned char *buf;
+    uint64_t *pte;
+    int pm;
     size_t p, o, nonresident = 0;
     FILE *f;
     int attempt;
@@ -72,8 +74,8 @@ int main(void)
     buf = mmap(NULL, LEN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (buf == MAP_FAILED) finish(0, "mmap");
     if (madvise(buf, LEN, MADV_NOHUGEPAGE)) finish(0, "MADV_NOHUGEPAGE");
-    vec = calloc(PAGES, 1);
-    if (!vec) finish(0, "mincore buffer");
+    pte = calloc(PAGES, sizeof(*pte));
+    if (!pte) finish(0, "pagemap buffer");
     for (p = 0; p < PAGES; p++)
         for (o = 0; o < PAGE; o++)
             buf[p * PAGE + o] = pattern(p, o);
@@ -90,8 +92,16 @@ int main(void)
             after.compressed > before.compressed) break;
     }
     show("pageout", after);
-    if (mincore(buf, LEN, vec)) finish(0, "mincore");
-    for (p = 0; p < PAGES; p++) if (!(vec[p] & 1)) nonresident++;
+    /* Inspect only this process's presence/swap bits, never PFNs. */
+    pm = open("/proc/self/pagemap", O_RDONLY);
+    if (pm < 0 || pread(pm, pte, PAGES * sizeof(*pte),
+                       (off_t)((uintptr_t)buf / PAGE * sizeof(*pte))) !=
+                       (ssize_t)(PAGES * sizeof(*pte)))
+        finish(0, "own pagemap read");
+    close(pm);
+    for (p = 0; p < PAGES; p++)
+        if ((pte[p] & (UINT64_C(1) << 62)) &&
+            !(pte[p] & (UINT64_C(1) << 63))) nonresident++;
     printf("M18_NONRESIDENT %zu\n", nonresident);
     if (after.stored < before.stored + 128 * PAGE ||
         after.compressed <= before.compressed ||
@@ -106,7 +116,7 @@ int main(void)
     show("restored", restored);
     printf("M18_EXACT_BYTES %zu\n", (size_t)LEN);
     munmap(buf, LEN);
-    free(vec);
+    free(pte);
     finish(1, "pageout and byte-exact fault-in");
     return 1;
 }

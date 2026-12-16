@@ -40,9 +40,11 @@ static int charon_lz4kd_compress(struct crypto_scomp *tfm, const u8 *src,
 	if (*dlen < 2 * PAGE_SIZE)
 		return -ENOSPC;
 	n = lz4kd_encode(ctx, src, dst, slen, *dlen, PAGE_SIZE);
-	if (n == LZ4K_STATUS_INCOMPRESSIBLE || n >= PAGE_SIZE)
+	if (n < 0)
+		return -EINVAL;
+	if (n == LZ4K_STATUS_INCOMPRESSIBLE || (unsigned int)n >= PAGE_SIZE)
 		return -ENOSPC;
-	if (n < 0 || n > *dlen)
+	if ((unsigned int)n > *dlen)
 		return -EINVAL;
 	*dlen = n;
 	return 0;

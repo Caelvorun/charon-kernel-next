@@ -2,13 +2,13 @@
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-88** (2026-12-13) on 6.18.67, with the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side, the performance tuning, NoMount and the official KernelSU. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
+**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-92** (2026-12-17) on 6.18.68, with KernelSU built in, walunt236's later performance work, fgetpriority, the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side and NoMount. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
 
 | | |
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750) |
-| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 |
-| **Kernel** | ACK `android17-6.18-lts` at 6.18.67 (6.18.68 from test-89 on), built with LLVM 22 |
+| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 (up to 17.0.2.300) |
+| **Kernel** | ACK `android17-6.18-lts` at 6.18.68 (6.18.67 before test-89), built with LLVM 22 |
 | **Root** | Official [KernelSU](https://github.com/tiann/KernelSU), built into the kernel (from test-89 on) |
 | **Downloads** | [Releases](https://github.com/palazik/op13_kernel_6.18/releases) |
 
@@ -34,7 +34,7 @@ Everything below works on test-88.
 
 ## Known issues
 
-None known on test-88.
+None known on test-92.
 
 Each release's notes list what changed and anything known to be broken in that build.
 
@@ -56,7 +56,7 @@ fastboot flash boot boot-full-testNN.img
 fastboot reboot
 ```
 
-To go back, flash your stock `boot`. The image carries the AVB footer the bootloader checks on the `boot` partition (signed with AOSP's test key, fine on an unlocked bootloader), with the stock `boot`'s OS version and security patch level (15 and 2026-11-01): the bootloader reports these to the phone's keystore, and without them a flashed kernel stopped at the logo and restarted into recovery (test-83 to test-85). The values are the ones [walunt236's](https://github.com/walunt236/op13_kernel_6.18) flashable image uses; that image flashes on ColorOS 17. Images before test-83 have no footer: flashed, they stop in fastboot.
+To go back, flash your stock `boot`. The image carries the AVB footer the bootloader checks on the `boot` partition (signed with AOSP's test key, fine on an unlocked bootloader), with the stock `boot`'s OS version and security patch level (15 and 2026-12-01, ColorOS 17.0.2.300's, from test-92 on; 2026-11-01 before): the bootloader reports these to the phone's keystore, and without them a flashed kernel stopped at the logo and restarted into recovery (test-83 to test-85). A ROM whose `boot` has an older patch level takes the newer one as an upgrade. **On a ROM older than 17.0.2.300**, the keystore moves to 2026-12-01 once test-92 or later is flashed: going back to that ROM's own stock `boot` (an older patch level) is then a downgrade, so update the ROM to 17.0.2.300 or later before going back to stock. Images before test-83 have no footer: flashed, they stop in fastboot.
 
 ### Root (KernelSU)
 

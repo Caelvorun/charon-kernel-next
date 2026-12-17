@@ -2,12 +2,12 @@
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-92** (2026-12-17) on 6.18.68, with KernelSU built in, walunt236's later performance work, fgetpriority, the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side and NoMount. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
+**Status:** boots to ColorOS 16 and ColorOS 17 up to 17.0.1 with everything tested working; ColorOS 17.0.2.300 does not boot yet (see Known issues). Latest build: **test-93** (2026-12-17) on 6.18.68, with KernelSU built in, walunt236's later performance work, fgetpriority, the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side and NoMount, and an AnyKernel3 zip that flashes the kernel into your own `boot`. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
 
 | | |
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750) |
-| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 (up to 17.0.2.300) |
+| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17.0.1; not 17.0.2.300 yet |
 | **Kernel** | ACK `android17-6.18-lts` at 6.18.68 (6.18.67 before test-89), built with LLVM 22 |
 | **Root** | Official [KernelSU](https://github.com/tiann/KernelSU), built into the kernel (from test-89 on) |
 | **Downloads** | [Releases](https://github.com/palazik/op13_kernel_6.18/releases) |
@@ -34,7 +34,8 @@ Everything below works on test-88.
 
 ## Known issues
 
-None known on test-92.
+- **ColorOS 17.0.2.300 stops at the OnePlus logo** (every build so far, other 6.18 ports too). Its stock kernel is still 6.6.118, so the change is on the vendor side (vendor_boot, dtbo, firmware or vendor modules); being worked on. Stay on 17.0.1 or older for now.
+- **Going back to stock `boot` on a ROM older than ColorOS 17.0.2.300 boot-loops into recovery** (test-92 on). test-92's image carries the patch level 2026-12-01; once it has booted, the keystore is at that level, and the ROM's own `boot` is a downgrade. Don't wipe `/data`: make your stock `boot.img` carry the same level with [`scripts/stock_boot.sh`](scripts/stock_boot.sh) (`bash scripts/stock_boot.sh boot.img`, needs python3, curl and openssl) and flash the `boot-spl2026-12-01.img` it writes. It's still the stock kernel, and no ROM update is needed.
 
 Each release's notes list what changed and anything known to be broken in that build.
 
@@ -56,7 +57,15 @@ fastboot flash boot boot-full-testNN.img
 fastboot reboot
 ```
 
-To go back, flash your stock `boot`. The image carries the AVB footer the bootloader checks on the `boot` partition (signed with AOSP's test key, fine on an unlocked bootloader), with the stock `boot`'s OS version and security patch level (15 and 2026-12-01, ColorOS 17.0.2.300's, from test-92 on; 2026-11-01 before): the bootloader reports these to the phone's keystore, and without them a flashed kernel stopped at the logo and restarted into recovery (test-83 to test-85). A ROM whose `boot` has an older patch level takes the newer one as an upgrade. **On a ROM older than 17.0.2.300**, the keystore moves to 2026-12-01 once test-92 or later is flashed: going back to that ROM's own stock `boot` (an older patch level) is then a downgrade, so update the ROM to 17.0.2.300 or later before going back to stock. Images before test-83 have no footer: flashed, they stop in fastboot.
+To go back, flash your stock `boot`. The image carries the AVB footer the bootloader checks on the `boot` partition (signed with AOSP's test key, fine on an unlocked bootloader), with the stock `boot`'s OS version and security patch level (15 and 2026-12-01, ColorOS 17.0.2.300's, from test-92 on; 2026-11-01 before): the bootloader reports these to the phone's keystore, and without them a flashed kernel stopped at the logo and restarted into recovery (test-83 to test-85). A ROM whose `boot` has an older patch level takes the newer one as an upgrade. **On a ROM older than 17.0.2.300**, the keystore moves to 2026-12-01 once test-92 or later is flashed: going back to that ROM's own stock `boot` (an older patch level) is then a downgrade, so go back with your stock `boot` passed through [`scripts/stock_boot.sh`](scripts/stock_boot.sh) (the stock kernel with the same patch level), or update the ROM to 17.0.2.300 first. Images before test-83 have no footer: flashed, they stop in fastboot.
+
+### Flashing with the AnyKernel3 zip (from test-93 on, recommended for flashing)
+
+`AnyKernel3-op13-testNN.zip` installs the same kernel without replacing your `boot` image: it takes the `boot` on your phone, puts this kernel into it and writes it back. Your `boot`'s header and AVB footer stay your ROM's own, so the security patch level always matches the ROM you're on, on any ColorOS version. Going back is a plain flash of your stock `boot`, and the zip saves it for you to `Download/boot-stock_a.img` (or `_b`) when the `boot` it replaces is a stock one.
+
+Flash it from Android with a kernel flasher app (root needed: for example [Kernel Flasher](https://github.com/capntrips/KernelFlasher) or Horizon Kernel Flasher), or from TWRP (Install → the zip). It flashes the active slot. Every build flashes the zip onto a stock-like `boot` and onto `boot-full` in CI and checks the result ([`scripts/test_ak3.sh`](scripts/test_ak3.sh)). Tested on phones (test-93): it boots on ColorOS 16.0.10 and 17.0.1, and flashing the stock `boot` back returns to the 6.6 kernel without a boot loop.
+
+If you flashed `boot-full` test-92 on a ROM older than 17.0.2.300, your keystore is at 2026-12-01: flash the zip on top of the `boot-spl2026-12-01.img` that [`scripts/stock_boot.sh`](scripts/stock_boot.sh) makes from your stock `boot`, not on the plain stock one.
 
 ### Root (KernelSU)
 
@@ -173,10 +182,11 @@ Each CI run produces three images in its artifacts. Only `boot-full` is released
 - **[Baka-SU/BakaSU](https://github.com/Baka-SU/BakaSU)** — the KernelSU built into the kernel up to test-76.
 - **Qualcomm** — the SoC and techpack drivers.
 - **Google** — [Android Common Kernel](https://android.googlesource.com/kernel/common), [clang](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86) and [mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg).
-- **[JlANBA/op13_kernel_6.18](https://github.com/JlANBA/op13_kernel_6.18)** — the fix that makes `boot-full.img` flashable (a zstd-compressed driver layer that fits the 96 MB boot partition, and GKI's own kernel command line kept), the boot options built into the kernel as well as the image's header, the official KernelSU module build used from test-78 to test-88, the mm_osvelte panic fix (Rust ashmem, test-91) and fgetpriority built in (test-91).
+- **[JlANBA/op13_kernel_6.18](https://github.com/JlANBA/op13_kernel_6.18)** — the fix that makes `boot-full.img` flashable (a zstd-compressed driver layer that fits the 96 MB boot partition, and GKI's own kernel command line kept), the boot options built into the kernel as well as the image's header, the official KernelSU module build used from test-78 to test-88, the mm_osvelte panic fix (Rust ashmem, test-91) fgetpriority built in (test-91), and the AnyKernel3 zip that installs the kernel into the phone's own `boot` (test-93, after his `scripts/build_ak3.sh`).
 - **[walunt236/op13_kernel_6.18](https://github.com/walunt236/op13_kernel_6.18)** — the performance tuning ([`perf/`](perf), [`tools/perf_tune.py`](tools/perf_tune.py)): its configuration, source changes, AutoFDO profile and NEON LZ4; the OnePlus 13's own `rmnet_shs`, `mm_osvelte`, `shutdown_detect` and `io_metrics` building again, the check for OnePlus 15 fallbacks and the check that the drivers' fixes landed; the charger's `/proc/charger/plc` and the display's vblank warnings gone, OnePlus drivers' log floods rate-limited (`scripts/vendor_fix.py`) and binder's -EAGAIN no longer logged as an error; the reboot panic (the Wi-Fi callback's kCFI type); the page-fault retry under the per-VMA lock; the netfilter extras (TTL/hop-limit rewriting, IPv6 NAT, ipset, addrtype); the backports of later kernels' fast paths, SLUB sheaves, BBML2 on Oryon, the modules left out, DAMON off and memcomp; kCFI off, the bootloader's `nohugevmalloc` and `stack_depot_disable=off` ignored, and hot text on a 64 KB boundary; the flashable image's AVB properties (the stock boot's OS version and patch level); `k618_load` and `k618_probe` fixes (a stack over-read, a leak, unload and log races); and the fixed build locale (`LC_ALL` in `scripts/env.sh`).
 - **Shaosu ([JlANBA/op13_hmbird_II_6.18](https://github.com/JlANBA/op13_hmbird_II_6.18))** — HMBird II's kernel side on 6.18: OnePlus' `oplus_bsp_sched_ext` ported from the OnePlus 15, its two kernel patches (BPF verifier, CFS guards) and its WALT and `sched_assist` fixes.
 - **[maxsteeel/nomount](https://github.com/maxsteeel/nomount)** — NoMount, built in.
+- **[osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3)** — the flashable zip's installer, with its arm64 tools ([Magisk](https://github.com/topjohnwu/Magisk)'s `magiskboot` and others).
 - **[aerath-stuff/fgetpriority](https://github.com/aerath-stuff/fgetpriority)** — fgetpriority, built in.
 - **[firelzrd/adios](https://github.com/firelzrd/adios)** (Masahito Suzuki) — the ADIOS I/O scheduler; **[google/bbr](https://github.com/google/bbr)** — BBRv3.
 - **[palazik/android_kernel_common_oneplus_sm8750](https://github.com/palazik/android_kernel_common_oneplus_sm8750)** — the OnePlus 13 6.6 kernel this port starts from.

@@ -33,6 +33,10 @@ INPUTS=(
 	# fgetpriority (aerath-stuff/fgetpriority, GPL-2.0), built in (tools/prep_common.sh: drivers/fgetpriority):
 	# apps can no longer probe other apps' UIDs with getpriority/setpriority/ioprio_get/ioprio_set
 	"src/fgetpriority|https://github.com/aerath-stuff/fgetpriority.git|branch:master"
+	# AnyKernel3 (osm0sis): the flashable zip (scripts/build_ak3.sh). master's scripts, and the arm64-tools
+	# branch's tools (magiskboot, busybox, ...: master's are 32-bit ARM)
+	"src/AnyKernel3|https://github.com/osm0sis/AnyKernel3.git|branch:master"
+	"src/AnyKernel3-arm64|https://github.com/osm0sis/AnyKernel3.git|branch:arm64-tools"
 	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
 	# Qualcomm's goodix_ts and atmel_mxt_ts): the latest SM8750 release tag. CodeLinaro was unreachable
 	# for hours once (2026-12-10): then the tags of a GitHub repository that merged touch-drivers with

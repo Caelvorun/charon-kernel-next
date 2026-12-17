@@ -6,6 +6,9 @@
  */
 #include <kunit/test.h>
 #include <linux/crc32.h>
+#include <linux/completion.h>
+#include <linux/kthread.h>
+#include <linux/jiffies.h>
 #include <linux/err.h>
 #include <linux/delay.h>
 #include <linux/mm.h>
@@ -344,8 +347,138 @@ free_tfm:
 	crypto_free_acomp(tfm);
 }
 
+
+/* Readers pin an object while a writer retires its slot and immediately
+ * publishes a fresh allocation. Exercise real zsmalloc reads and final
+ * frees on different guest CPUs. No live memcomp mutation in this fixture.
+ */
+#define RACE_LEN 1024
+#define RACE_WRITES 256
+struct charon_zs_race {
+	struct charon_zs_slot *slot;
+	struct completion first;
+	atomic_t reads, errors;
+	u8 *local;
+};
+
+static int race_reader(void *arg)
+{
+	struct charon_zs_race *r = arg;
+
+	while (!kthread_should_stop()) {
+		struct charon_zs_object *o;
+		void *p;
+		u64 gen;
+		u8 expected;
+
+		o = snapshot(r->slot, &gen);
+		if (o) {
+			/* Object metadata and storage stay immutable while pinned. */
+			expected = (u8)o->crc;
+			cond_resched();
+			p = zs_obj_read_begin(o->pool, o->handle, r->local);
+			if (o->len != RACE_LEN ||
+			    (expected != 0x55 && expected != 0xaa) ||
+			    memchr_inv(p, expected, RACE_LEN))
+				atomic_inc(&r->errors);
+			zs_obj_read_end(o->pool, o->handle, p);
+			put_object(o);
+			if (atomic_inc_return(&r->reads) == 1)
+				complete(&r->first);
+		}
+		cond_resched();
+	}
+	return 0;
+}
+
+static void native_concurrent_publish(struct kunit *test)
+{
+	struct charon_zs_slot slot;
+	struct charon_zs_race r[2] = {};
+	struct task_struct *threads[2] = {};
+	struct charon_zs_object *o, *old;
+	struct zs_pool *pool;
+	u8 *payload;
+	u64 gen;
+	unsigned int i, started = 0, writes = 0;
+	int ret;
+
+	payload = kunit_kmalloc(test, RACE_LEN, GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, payload);
+	for (i = 0; i < ARRAY_SIZE(r); i++) {
+		r[i].local = kunit_kmalloc(test, PAGE_SIZE, GFP_KERNEL);
+		KUNIT_ASSERT_NOT_NULL(test, r[i].local);
+		r[i].slot = &slot;
+		init_completion(&r[i].first);
+		atomic_set(&r[i].reads, 0);
+		atomic_set(&r[i].errors, 0);
+	}
+	pool = zs_create_pool("charon-zs-concurrency");
+	KUNIT_ASSERT_NOT_NULL(test, pool);
+	slot_init(&slot, 1);
+	memset(payload, 0x55, RACE_LEN);
+	o = new_object(pool, 1, payload, RACE_LEN, 0x55);
+	if (IS_ERR(o)) {
+		KUNIT_FAIL(test, "initial object allocation");
+		goto out;
+	}
+	ret = publish(&slot, 1, NULL, o);
+	put_object(o);
+	KUNIT_EXPECT_EQ(test, ret, 0);
+	if (ret)
+		goto out;
+	for (i = 0; i < ARRAY_SIZE(r); i++) {
+		threads[i] = kthread_run(race_reader, &r[i], "charon-zs-r%u", i);
+		if (IS_ERR(threads[i])) {
+			KUNIT_FAIL(test, "reader startup");
+			goto stop;
+		}
+		started++;
+		if (!wait_for_completion_timeout(&r[i].first, 5 * HZ)) {
+			KUNIT_FAIL(test, "reader failed to run");
+			goto stop;
+		}
+	}
+	for (i = 0; i < RACE_WRITES; i++) {
+		u8 value = i & 1 ? 0x55 : 0xaa;
+
+		memset(payload, value, RACE_LEN);
+		o = new_object(pool, 1, payload, RACE_LEN, value);
+		if (IS_ERR(o)) {
+			KUNIT_FAIL(test, "replacement allocation");
+			break;
+		}
+		old = snapshot(&slot, &gen);
+		ret = publish(&slot, gen, old, o);
+		put_object(o);
+		put_object(old);
+		KUNIT_EXPECT_EQ(test, ret, 0);
+		if (ret)
+			break;
+		writes++;
+		cond_resched();
+	}
+	KUNIT_EXPECT_EQ(test, writes, (unsigned int)RACE_WRITES);
+stop:
+	for (i = 0; i < started; i++) {
+		kthread_stop(threads[i]);
+		KUNIT_EXPECT_GT(test, atomic_read(&r[i].reads), 0);
+		KUNIT_EXPECT_EQ(test, atomic_read(&r[i].errors), 0);
+	}
+	kunit_info(test, "CHARON_ZS_RACE writes=%u reads=%d/%d errors=%d/%d\n",
+		   writes, atomic_read(&r[0].reads), atomic_read(&r[1].reads),
+		   atomic_read(&r[0].errors), atomic_read(&r[1].errors));
+out:
+	old = snapshot(&slot, &gen);
+	KUNIT_EXPECT_EQ(test, publish(&slot, gen, old, NULL), 0);
+	put_object(old);
+	KUNIT_EXPECT_EQ(test, settle_pages(pool, 0), 0UL);
+	zs_destroy_pool(pool);
+}
+
 static struct kunit_case cases[] = {
 	KUNIT_CASE(native_alias),
+	KUNIT_CASE(native_concurrent_publish),
 	{}
 };
 static struct kunit_suite suite = {

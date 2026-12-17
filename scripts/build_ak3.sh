@@ -59,7 +59,7 @@ cat > "$Z/anykernel.sh" <<EOF
 # global properties
 properties() { '
 kernel.string=OnePlus 13 - Linux $REL (palazik/op13_kernel_6.18)
-do.devicecheck=0
+do.devicecheck=1
 do.modules=0
 do.systemless=1
 do.cleanup=1
@@ -69,6 +69,8 @@ device.name2=CPH2653
 device.name3=CPH2655
 device.name4=CPH2649
 device.name5=PJZ110
+device.name6=sun
+device.name7=dodge
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=

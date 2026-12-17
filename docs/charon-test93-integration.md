@@ -1,0 +1,3 @@
+# test-93 integration checkpoint
+
+This branch is based on palazik test-93. The AK3 scripts and ARM64 tools are now pinned and device checking is enabled. Upstream reports 17.0.2.300 does not boot. Do not promote this branch or the earlier fixed-AVB full-image AK3 to a release until stock OTA analysis, simulated installation, and physical-device compatibility are validated. This upstream baseline uses built-in KernelSU; the previous Charon LKM baseline is unchanged. Reconcile the root configuration and capability overlays before promotion. The independent OTA audit on main is read-only and stores only reports, not stock firmware binaries.

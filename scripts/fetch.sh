@@ -35,8 +35,8 @@ INPUTS=(
 	"src/fgetpriority|https://github.com/aerath-stuff/fgetpriority.git|branch:master"
 	# AnyKernel3 (osm0sis): the flashable zip (scripts/build_ak3.sh). master's scripts, and the arm64-tools
 	# branch's tools (magiskboot, busybox, ...: master's are 32-bit ARM)
-	"src/AnyKernel3|https://github.com/osm0sis/AnyKernel3.git|branch:master"
-	"src/AnyKernel3-arm64|https://github.com/osm0sis/AnyKernel3.git|branch:arm64-tools"
+	"src/AnyKernel3|https://github.com/osm0sis/AnyKernel3.git|commit:41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
+	"src/AnyKernel3-arm64|https://github.com/osm0sis/AnyKernel3.git|commit:cc7d2cee9b1b4298f6ab8666eb4486dea342748c"
 	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
 	# Qualcomm's goodix_ts and atmel_mxt_ts): the latest SM8750 release tag. CodeLinaro was unreachable
 	# for hours once (2026-12-10): then the tags of a GitHub repository that merged touch-drivers with

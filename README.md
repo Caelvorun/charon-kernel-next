@@ -2,12 +2,12 @@
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-92** (2026-12-17) on 6.18.68, with KernelSU built in, walunt236's later performance work, fgetpriority, the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side and NoMount. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
+**Status:** boots to ColorOS 16 and ColorOS 17 up to 17.0.1 with everything tested working; ColorOS 17.0.2.300 does not boot yet (see Known issues). Latest build: **test-93** (2026-12-17) on 6.18.68, with KernelSU built in, walunt236's later performance work, fgetpriority, the OnePlus 13's own Wi-Fi driver, HMBird II's kernel side and NoMount, and an AnyKernel3 zip that flashes the kernel into your own `boot`. It can be flashed as well as run with `fastboot boot`, and boots with SELinux enforcing. Builds are test releases.
 
 | | |
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750) |
-| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 (up to 17.0.2.300) |
+| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17.0.1; not 17.0.2.300 yet |
 | **Kernel** | ACK `android17-6.18-lts` at 6.18.68 (6.18.67 before test-89), built with LLVM 22 |
 | **Root** | Official [KernelSU](https://github.com/tiann/KernelSU), built into the kernel (from test-89 on) |
 | **Downloads** | [Releases](https://github.com/palazik/op13_kernel_6.18/releases) |
@@ -34,6 +34,7 @@ Everything below works on test-88.
 
 ## Known issues
 
+- **ColorOS 17.0.2.300 stops at the OnePlus logo** (every build so far, other 6.18 ports too). Its stock kernel is still 6.6.118, so the change is on the vendor side (vendor_boot, dtbo, firmware or vendor modules); being worked on. Stay on 17.0.1 or older for now.
 - **Going back to stock `boot` on a ROM older than ColorOS 17.0.2.300 boot-loops into recovery** (test-92 on). test-92's image carries the patch level 2026-12-01; once it has booted, the keystore is at that level, and the ROM's own `boot` is a downgrade. Don't wipe `/data`: make your stock `boot.img` carry the same level with [`scripts/stock_boot.sh`](scripts/stock_boot.sh) (`bash scripts/stock_boot.sh boot.img`, needs python3, curl and openssl) and flash the `boot-spl2026-12-01.img` it writes. It's still the stock kernel, and no ROM update is needed.
 
 Each release's notes list what changed and anything known to be broken in that build.
@@ -62,7 +63,7 @@ To go back, flash your stock `boot`. The image carries the AVB footer the bootlo
 
 `AnyKernel3-op13-testNN.zip` installs the same kernel without replacing your `boot` image: it takes the `boot` on your phone, puts this kernel into it and writes it back. Your `boot`'s header and AVB footer stay your ROM's own, so the security patch level always matches the ROM you're on, on any ColorOS version. Going back is a plain flash of your stock `boot`, and the zip saves it for you to `Download/boot-stock_a.img` (or `_b`) when the `boot` it replaces is a stock one.
 
-Flash it from Android with a kernel flasher app (root needed: for example [Kernel Flasher](https://github.com/capntrips/KernelFlasher) or Horizon Kernel Flasher), or from TWRP (Install → the zip). It flashes the active slot. Every build flashes the zip onto a stock-like `boot` and onto `boot-full` in CI and checks the result ([`scripts/test_ak3.sh`](scripts/test_ak3.sh)).
+Flash it from Android with a kernel flasher app (root needed: for example [Kernel Flasher](https://github.com/capntrips/KernelFlasher) or Horizon Kernel Flasher), or from TWRP (Install → the zip). It flashes the active slot. Every build flashes the zip onto a stock-like `boot` and onto `boot-full` in CI and checks the result ([`scripts/test_ak3.sh`](scripts/test_ak3.sh)). Tested on phones (test-93): it boots on ColorOS 16.0.10 and 17.0.1, and flashing the stock `boot` back returns to the 6.6 kernel without a boot loop.
 
 If you flashed `boot-full` test-92 on a ROM older than 17.0.2.300, your keystore is at 2026-12-01: flash the zip on top of the `boot-spl2026-12-01.img` that [`scripts/stock_boot.sh`](scripts/stock_boot.sh) makes from your stock `boot`, not on the plain stock one.
 

@@ -148,6 +148,22 @@ jobs:
               p.write_text("".join(line for line in lines if canon(line) not in drop))
           assert any(x.endswith("\tzram\n") for x in removed), "expected obsolete zram in stock list"
           (report / "memcomp-load-list-diff.tsv").write_text("".join(removed))
+          # Apply the exact memcomp replacements to planning, not only boot lists.
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a = "\toplus_bsp_dfr_fdleak_check oplus_bsp_hybridswap_zram oplus_lock_torture"
+          assert s.count(a) == 1, "scheduler group anchor drift"
+          assert "oplus_bsp_hybridswap_zram" in drop
+          p.write_text(s.replace(a, a.replace(" oplus_bsp_hybridswap_zram", "")))
+          # The donor planner already handles kernel-provided replacements.
+          # Extend that mechanism so dependencies cannot reintroduce old ZRAM.
+          p = Path("scripts/vendor_kbuild.py")
+          s = p.read_text()
+          a = 'REPLACED = {"oplus_bsp_zsmalloc"}'
+          assert s.count(a) == 1, "vendor planner anchor drift"
+          replacement = "REPLACED = {" + ", ".join(repr(n) for n in sorted(drop | {"oplus_bsp_zsmalloc"})) + "}"
+          p.write_text(s.replace(a, replacement))
+          (report / "memcomp-vendor-plan-exclusions.txt").write_text("\n".join(sorted(drop)) + "\n")
           p = Path("scripts/build_bootimg.sh")
           s = p.read_text()
           a = '\t[ -f "$f" ] || continue\n\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'
@@ -155,7 +171,8 @@ jobs:
           case = '\tcase "$(basename "$f" | tr \'-\' \'_\')" in ' + '|'.join(n + '.ko' for n in sorted(drop)) + ') continue ;; esac\n'
           p.write_text(s.replace(a, '\t[ -f "$f" ] || continue\n' + case + '\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'))
           PY
-          bash -n scripts/build_bootimg.sh
+          bash -n scripts/build_bootimg.sh scripts/build_vendor.sh
+          python3 -m py_compile scripts/vendor_kbuild.py
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:
@@ -290,7 +307,7 @@ jobs:
           [ -s dist/logs/charon-gaps/capability.tsv ] || { echo "::error::missing capability evidence"; fail=1; }
           # No missing vendor modules except the upstream's explicit memcomp exclusions.
           [ -f out/vendor-log/failed.txt ] && [ ! -s out/vendor-log/failed.txt ] || { echo "::error::vendor omissions remain"; cat out/vendor-log/failed.txt || true; fail=1; }
-          for d in out/boot/stage/rd/lib/modules out/boot/stage/rd-full/lib/modules; do
+          for d in out/vendormods out/boot/stage/rd/lib/modules out/boot/stage/rd-full/lib/modules; do
             [ -d "$d" ] || { echo "::error::missing module layer $d"; fail=1; continue; }
             for m in zram oplus_bsp_hybridswap_zram oplus_bsp_zram_opt oplus_exit_mm_optimize oplus_bsp_fg_protect; do
               if find "$d" -maxdepth 1 -name "$m.ko" -print -quit | grep -q .; then echo "::error::incompatible $m in $d"; fail=1; fi

@@ -146,7 +146,7 @@ jobs:
           check src/common 32ad3c73f56946fe24e5d5c8a52c197b171d0692
           check ref_8550 c3956156ce7c4193c451dfda531fad72d35bfebb
           check src/mods8850 5ab2a689ff87d7d28c511f1762cf41c1b90d965a
-          check src/mods8750 d50b305f7da9e14715a25120a4ac7b8b97c3
+          check src/mods8750 d50b305f7da9e14715a25120a4ac7b1a4b8b97c3
           check src/msm8750 6028f47faddaa27700f8dd3a1d83906ea8f27170
           check src/touch-drivers f76c4b66c30efea9b43a604143bbbec6b75089c4
           check src/mkbootimg f5c284e8998dd8a085cf027bb518b6c2b84cf744

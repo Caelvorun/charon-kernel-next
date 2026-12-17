@@ -7,6 +7,7 @@
 #include <kunit/test.h>
 #include <linux/crc32.h>
 #include <linux/err.h>
+#include <linux/delay.h>
 #include <linux/mm.h>
 #include <linux/mutex.h>
 #include <linux/refcount.h>
@@ -66,6 +67,25 @@ static void put_object(struct charon_zs_object *o)
 		zs_free(o->pool, o->handle);
 		kfree(o);
 	}
+}
+
+/* zs_free() can defer releasing empty zspages when a page is locked.
+ * The test must wait for the allocator to reach its measured target,
+ * rather than accepting a transient page count or assuming compaction
+ * synchronously flushes deferred work. Never flush a global workqueue. */
+static unsigned long settle_pages(struct zs_pool *pool, unsigned long target)
+{
+	unsigned int i;
+	unsigned long pages;
+
+	for (i = 0; i < 200; i++) {
+		zs_compact(pool);
+		pages = zs_get_total_pages(pool);
+		if (pages == target)
+			return pages;
+		msleep(10);
+	}
+	return zs_get_total_pages(pool);
 }
 
 static void slot_init(struct charon_zs_slot *s, u64 domain)
@@ -181,7 +201,8 @@ static void native_alias(struct kunit *test)
 	struct acomp_req *req;
 	u8 *src, *encoded, *local, *a, *b;
 	unsigned int i, len, initialized = 0;
-	unsigned long before, after;
+	unsigned long before, after, single = 0;
+	unsigned long object_charge = 0;
 	u64 gen, reader_gen;
 	u32 crc;
 	int ret;
@@ -227,6 +248,10 @@ static void native_alias(struct kunit *test)
 			KUNIT_FAIL(test, "object allocation");
 			goto out;
 		}
+		if (i == 0) {
+			single = zs_get_total_pages(pool);
+			object_charge = ksize(o);
+		}
 		ret = publish(&slots[i], 1, NULL, o);
 		put_object(o);
 		KUNIT_EXPECT_EQ(test, ret, 0);
@@ -234,6 +259,8 @@ static void native_alias(struct kunit *test)
 			goto out;
 	}
 	before = zs_get_total_pages(pool);
+	KUNIT_EXPECT_GT(test, single, 0UL);
+	KUNIT_EXPECT_GT(test, before, single);
 	base = snapshot(&slots[0], &gen);
 	KUNIT_EXPECT_NOT_NULL(test, base);
 	if (!base)
@@ -282,10 +309,12 @@ static void native_alias(struct kunit *test)
 		put_object(old);
 		old = NULL;
 	}
-	zs_compact(pool);
-	after = zs_get_total_pages(pool);
-	kunit_info(test, "CHARON_ZS_ALIAS pages_before=%lu pages_after=%lu owners=%u object_metadata=%zu slot_metadata=%zu\n",
-		   before, after, N, sizeof(*base), sizeof(*slots));
+	/* Every slot and this local base pin should own the same object. */
+	KUNIT_EXPECT_EQ(test, refcount_read(&base->refs), N + 1U);
+	after = settle_pages(pool, single);
+	kunit_info(test, "CHARON_ZS_ALIAS pages_before=%lu pages_after=%lu owners=%u object_metadata=%zu slot_metadata=%zu single=%lu object_slab_charge=%lu\n",
+		   before, after, N, sizeof(*base), sizeof(*slots), single, object_charge);
+	KUNIT_EXPECT_EQ(test, after, single);
 	KUNIT_EXPECT_LT(test, after, before);
 out:
 	put_object(old);
@@ -297,7 +326,7 @@ out:
 		KUNIT_EXPECT_EQ(test, publish(&slots[i], gen, old, NULL), 0);
 		put_object(old);
 	}
-	KUNIT_EXPECT_EQ(test, zs_get_total_pages(pool), 0UL);
+	KUNIT_EXPECT_EQ(test, settle_pages(pool, 0), 0UL);
 	zs_destroy_pool(pool);
 free_req:
 	acomp_request_free(req);

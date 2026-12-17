@@ -75,9 +75,24 @@ s = s[:a] + """int charon_sddc_record_read(struct charon_sddc_record *record,
 c.write_text(s)
 PY
 cp "$ROOT/tools/charon_mc_sddc."{c,h} "$ROOT/tools/charon_mc_sddc_test.c" "$C/mm/charon_sddc/"
+# Reuse original 6.6 transient frame and pack format, not its ZRAM I/O.
+ZMS_REV=469503c6da10f48f3938fca29db17a8fe6d6a4f7
+git -C "$DONOR" fetch --depth=1 https://github.com/Zhanfg/Charon.git "$ZMS_REV"
+test "$(git -C "$DONOR" rev-parse FETCH_HEAD)" = "$ZMS_REV"
+while read -r name hash; do
+    git -C "$DONOR" show "$ZMS_REV:drivers/block/zram/$name" > "$C/mm/charon_sddc/$name"
+    test "$(git -C "$C" hash-object "$C/mm/charon_sddc/$name")" = "$hash"
+    printf '%s\t%s\t%s\n' "$ZMS_REV" "$hash" "$name" >> "$REPORT/donor.tsv"
+    sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|' "$C/mm/charon_sddc/$name"
+done <<'ZMS_FILES'
+charon_wb_frame.h 5856ffa205bc4587aeadfaa15b9fbd9338e2c073
+charon_wb_pack.h 08208b49ae691a1f34242b9cf8b4e2c03addd615
+ZMS_FILES
+cp "$ROOT/tools/charon_mc_zms_policy_test.c" "$C/mm/charon_sddc/"
+
 cat > "$C/mm/charon_sddc/Makefile" <<'MAKE'
 obj-y += charon_sddc_delta.o charon_sddc_signature.o charon_sddc_pool.o charon_sddc_record.o charon_mc_sddc.o
-obj-$(CONFIG_CHARON_MC_SDDC_KUNIT_TEST) += charon_sddc_record_test.o charon_mc_sddc_test.o
+obj-$(CONFIG_CHARON_MC_SDDC_KUNIT_TEST) += charon_sddc_record_test.o charon_mc_sddc_test.o charon_mc_zms_policy_test.o
 MAKE
 printf '\nobj-$(CONFIG_CHARON_MC_SDDC) += charon_sddc/\n' >> "$C/mm/Makefile"
 cat >> "$C/mm/Kconfig" <<'KCONFIG'
@@ -104,7 +119,7 @@ done
 grep -qx 'CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4"' "$O/.config"
 ! grep -Eq '^CONFIG_(ZRAM|ZSWAP)=[ym]' "$O/.config"
 "${KMAKE[@]}" "${AFDO[@]}" -j"$J" mm/charon_sddc/ > "$REPORT/objects.log" 2>&1 || { tail -100 "$REPORT/objects.log"; exit 1; }
-for o in charon_sddc_delta charon_sddc_signature charon_sddc_pool charon_sddc_record charon_mc_sddc charon_sddc_record_test charon_mc_sddc_test; do
+for o in charon_sddc_delta charon_sddc_signature charon_sddc_pool charon_sddc_record charon_mc_sddc charon_sddc_record_test charon_mc_sddc_test charon_mc_zms_policy_test; do
     test -s "$O/mm/charon_sddc/$o.o"
     sha256sum "$O/mm/charon_sddc/$o.o" >> "$REPORT/object-hashes.txt"
 done

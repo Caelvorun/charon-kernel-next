@@ -1,0 +1,62 @@
+name: Charon Next AK3 packaging
+on:
+  workflow_run:
+    workflows: ["Charon Next 6.18.68 AK3 capability gap build"]
+    types: [completed]
+    branches: [integration/ak3-61868-capability-gaps]
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful full kernel build run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ak3-package-${{ github.event.workflow_run.id || inputs.build_run_id }}
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BUILD_RUN: ${{ github.event.workflow_run.id || inputs.build_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify trusted successful build and select exact artifact
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/charon_ak3_package.py select
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          path: input
+          repository: ${{ github.repository }}
+          run-id: ${{ env.BUILD_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          ref: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          path: ak3-upstream
+          persist-credentials: false
+      - name: Verify boot, LKM and build sealed AK3
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p test_charon_ak3_package.py -v
+          test "$(git -C ak3-upstream rev-parse HEAD)" = 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          curl -fsSL --retry 3 'https://android.googlesource.com/platform/external/avb/+/761178607206f4cb2af79ed9eec52d8cbd814adb/avbtool.py?format=TEXT' | base64 -d > /tmp/charon-avbtool.py
+          echo 'e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b  /tmp/charon-avbtool.py' | sha256sum -c -
+          python3 tools/charon_ak3_package.py package --input input --ak3 ak3-upstream --output dist --avbtool /tmp/charon-avbtool.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: charon-next-ak3-${{ env.BUILD_RUN }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

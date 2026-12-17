@@ -59,6 +59,9 @@ for alg in lz4 lz4kd; do
        grep -Eq '(^|[[:space:]])ok [0-9]+ -? ?charon-memcomp-sddc([[:space:]]|$)' "$log" && \
        grep -Eq '(^|[[:space:]])ok [0-9]+ -? ?charon-sddc-record([[:space:]]|$)' "$log" && \
        grep -Eq '(^|[[:space:]])ok [0-9]+ -? ?alias_delta_transactions([[:space:]]|$)' "$log" && \
+       grep -Eq '(^|[[:space:]])ok [0-9]+ -? ?charon-zms-policy([[:space:]]|$)' "$log" && \
+       grep -Eq '(^|[[:space:]])ok [0-9]+ -? ?codec_pack_roundtrip([[:space:]]|$)' "$log" && \
+       grep -Fq CHARON_POLICY "$log" && \
        grep -Fq CHARON_NATIVE_OWNER_PASS "$log" && \
        ! grep -Eq 'not ok [0-9]+|Kernel panic|BUG:|CHARON_CORRUPTION|CHARON_MEMCOMP_GUEST_FAIL' "$log" && \
        grep -Fq "CHARON_COMPRESSOR requested=$alg actual=$alg" "$log" && \

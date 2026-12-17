@@ -190,7 +190,7 @@ static int alias_prepare(struct charon_zs_object *a, struct charon_zs_object *b,
 	return memcmp(page_a, page_b, PAGE_SIZE) ? -ENOENT : 0;
 }
 
-#define N 128
+#define N 1024
 static void native_alias(struct kunit *test)
 {
 	struct charon_zs_slot *slots;
@@ -201,6 +201,7 @@ static void native_alias(struct kunit *test)
 	struct acomp_req *req;
 	u8 *src, *encoded, *local, *a, *b;
 	unsigned int i, len, initialized = 0;
+	u32 rng = 0x1234abcd;
 	unsigned long before, after, single = 0;
 	unsigned long object_charge = 0;
 	u64 gen, reader_gen;
@@ -219,8 +220,16 @@ static void native_alias(struct kunit *test)
 	KUNIT_ASSERT_NOT_NULL(test, local);
 	KUNIT_ASSERT_NOT_NULL(test, a);
 	KUNIT_ASSERT_NOT_NULL(test, b);
-	for (i = 0; i < PAGE_SIZE; i++)
-		src[i] = (i % 127) * 7;
+	/* Repeat a pseudorandom 1 KiB region: compressible, but not an
+	 * unrealistically tiny page that fits every owner in one zspage. */
+	for (i = 0; i < 1024; i++) {
+		rng ^= rng << 13;
+		rng ^= rng >> 17;
+		rng ^= rng << 5;
+		src[i] = rng;
+	}
+	for (i = 1024; i < PAGE_SIZE; i += 1024)
+		memcpy(src + i, src, 1024);
 	crc = crc32_le(~0U, src, PAGE_SIZE) ^ ~0U;
 	tfm = crypto_alloc_acomp("lz4kd", 0, CRYPTO_ALG_ASYNC);
 	KUNIT_ASSERT_FALSE(test, IS_ERR(tfm));
@@ -259,6 +268,7 @@ static void native_alias(struct kunit *test)
 			goto out;
 	}
 	before = zs_get_total_pages(pool);
+	kunit_info(test, "CHARON_ZS_BASELINE owners=%u compressed_bytes=%u single=%lu independent=%lu\n", N, len, single, before);
 	KUNIT_EXPECT_GT(test, single, 0UL);
 	KUNIT_EXPECT_GT(test, before, single);
 	base = snapshot(&slots[0], &gen);

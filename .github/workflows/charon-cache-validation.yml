@@ -138,7 +138,9 @@ jobs:
           set -euo pipefail
           mkdir -p out/charon-cache
           check() {
-            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            actual=$(git -C "$1" rev-parse HEAD)
+            echo "source $1 expected=$2 actual=$actual"
+            test "$actual" = "$2" || { echo "::error::pin mismatch $1"; exit 1; }
             printf '%s\t%s\n' "$1" "$2" >> out/charon-cache/source-pins.tsv
           }
           check src/common 32ad3c73f56946fe24e5d5c8a52c197b171d0692
@@ -151,11 +153,15 @@ jobs:
           check src/KernelSU-LKM 861089b5a268567ea4fe5a611d2e258361e8d84e
           check src/nomount 6849f00a342b80338fb4398765f75f014dbcd557
           check src/fgetpriority 9bd9b68658192765517405c2fbad88b68b95eec4
-          test "$(git -C src/soc rev-parse HEAD^)" = fc30e54174d254ff7f33622a9278e4435f6718d2
+          parent=$(git -C src/soc rev-parse HEAD^)
+          echo "SoC parent=$parent"
+          test "$parent" = fc30e54174d254ff7f33622a9278e4435f6718d2 || { echo "::error::SoC parent mismatch"; exit 1; }
           test "$(git -C src/soc rev-parse HEAD^{tree})" = "$(python3 -c 'import json;print(json.load(open("ref_8550/provenance/soc-baseline.json"))["target_tree"])')"
           git -C src/soc rev-parse HEAD^{tree} >> out/charon-cache/source-pins.tsv
           for d in src/mkbootimg src/KernelSU-LKM src/nomount src/fgetpriority; do
-            test -z "$(git -C "$d" status --porcelain --untracked-files=all)"
+            if [ -n "$(git -C "$d" status --porcelain --untracked-files=all)" ]; then
+              echo "::error::dirty source $d"; git -C "$d" status --short; exit 1
+            fi
           done
           size=$(du -sk src/mkbootimg src/KernelSU-LKM src/nomount src/fgetpriority | awk '{s+=$1} END{print s}')
           echo "$size KiB" | tee out/charon-cache/source-size.txt

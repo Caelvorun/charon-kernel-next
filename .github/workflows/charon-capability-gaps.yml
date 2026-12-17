@@ -122,6 +122,40 @@ jobs:
           p.write_text(s.replace(" CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime", ""))
           PY
           bash -n scripts/build_gki.sh scripts/env.sh
+          # memcomp and the old vendor ZRAM stack must not coexist.
+          # Only the exact upstream-declared replacements may be omitted.
+          python3 - <<'PY'
+          from pathlib import Path
+          expected = {"zram", "oplus_bsp_hybridswap_zram", "oplus_bsp_zram_opt",
+                      "oplus_exit_mm_optimize", "oplus_bsp_fg_protect"}
+          def canon(x):
+              return Path(x.strip()).name.removesuffix(".ko").replace("-", "_")
+          donor = Path("patches/memcomp/mods-drop.txt")
+          drop = {canon(x) for x in donor.read_text().splitlines()
+                  if x.strip() and not x.lstrip().startswith("#")}
+          assert drop == expected, f"memcomp drop list drift: {drop}"
+          report = Path("out/charon-gaps")
+          report.mkdir(parents=True, exist_ok=True)
+          (report / "memcomp-excluded-modules.txt").write_text("\n".join(sorted(drop)) + "\n")
+          stock = Path("device/op13/stock")
+          removed = []
+          for name in ("first_stage.load", "vendor_dlkm.load", "system_dlkm.load"):
+              p = stock / name
+              lines = p.read_text().splitlines(keepends=True)
+              for line in lines:
+                  if canon(line) in drop:
+                      removed.append(f"{name}\t{canon(line)}\n")
+              p.write_text("".join(line for line in lines if canon(line) not in drop))
+          assert any(x.endswith("\tzram\n") for x in removed), "expected obsolete zram in stock list"
+          (report / "memcomp-load-list-diff.tsv").write_text("".join(removed))
+          p = Path("scripts/build_bootimg.sh")
+          s = p.read_text()
+          a = '\t[ -f "$f" ] || continue\n\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'
+          assert s.count(a) == 1, "boot copy anchor drift"
+          case = '\tcase "$(basename "$f" | tr \'-\' \'_\')" in ' + '|'.join(n + '.ko' for n in sorted(drop)) + ') continue ;; esac\n'
+          p.write_text(s.replace(a, '\t[ -f "$f" ] || continue\n' + case + '\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'))
+          PY
+          bash -n scripts/build_bootimg.sh
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:
@@ -254,5 +288,16 @@ jobs:
           # no OnePlus driver silently from the OnePlus 15 tree unless reviewed (scripts/check_op15_fallback.sh)
           bash scripts/check_op15_fallback.sh || fail=1
           [ -s dist/logs/charon-gaps/capability.tsv ] || { echo "::error::missing capability evidence"; fail=1; }
+          # No missing vendor modules except the upstream's explicit memcomp exclusions.
+          [ -f out/vendor-log/failed.txt ] && [ ! -s out/vendor-log/failed.txt ] || { echo "::error::vendor omissions remain"; cat out/vendor-log/failed.txt || true; fail=1; }
+          for d in out/boot/stage/rd/lib/modules out/boot/stage/rd-full/lib/modules; do
+            [ -d "$d" ] || { echo "::error::missing module layer $d"; fail=1; continue; }
+            for m in zram oplus_bsp_hybridswap_zram oplus_bsp_zram_opt oplus_exit_mm_optimize oplus_bsp_fg_protect; do
+              if find "$d" -maxdepth 1 -name "$m.ko" -print -quit | grep -q .; then echo "::error::incompatible $m in $d"; fail=1; fi
+            done
+          done
+          for m in sched-walt sched-penalty oplus_bsp_close_loop; do
+            [ -s "out/waltmods/$m.ko" ] || { echo "::error::missing WALT $m"; fail=1; }
+          done
           [ -z "$fail" ] && echo "every step built; experimental boot-full.img is there"
           [ -z "$fail" ]

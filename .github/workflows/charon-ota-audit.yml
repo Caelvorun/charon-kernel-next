@@ -1,0 +1,65 @@
+name: Charon stock OTA image audit
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact PJZ110 ColorOS version (CN01)
+        default: "17.0.1.202"
+        required: true
+        type: string
+      ota_url:
+        description: Optional public OEM full-OTA downloadCheck or direct HTTPS URL (no private credentials)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: stock-ota-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: nirupha/oplus-ota
+          ref: 418678b9d1ff3f734434cebaf1ac132093168ab5
+          path: ota-resolver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: manojanasuri16/android-payload-dumper
+          ref: 2e3d75059ac15c9cff7d36fb5b6ad7f40700f2fb
+          path: ota-dumper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: chlink2025/oplusrom
+          ref: bd821bc17a365096b4f0080eb8c90fcda8abb99b
+          path: ota-catalog
+          persist-credentials: false
+      - name: Prepare analysis tools
+        run: |
+          python3 -m venv .ota-venv
+          .ota-venv/bin/pip install ./ota-dumper
+          curl -fsSL --retry 3 'https://android.googlesource.com/platform/external/avb/+/761178607206f4cb2af79ed9eec52d8cbd814adb/avbtool.py?format=TEXT' | base64 -d > avbtool.py
+          echo 'e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b  avbtool.py' | sha256sum -c -
+      - name: Validate range and partition checks; extract and inspect
+        env:
+          OTA_VERSION: ${{ inputs.version }}
+          OTA_URL: ${{ inputs.ota_url }}
+        run: |
+          mkdir -p ota-report
+          .ota-venv/bin/python -m unittest discover -s tools -p test_charon_ota_audit.py -v
+          .ota-venv/bin/python tools/charon_ota_audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stock-ota-audit-${{ github.run_id }}
+          path: ota-report/
+          if-no-files-found: warn
+          retention-days: 14

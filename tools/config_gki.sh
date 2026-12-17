@@ -32,7 +32,8 @@ for c in $GKI_MODS; do args="$args -m $c"; done
 # (init/Kconfig), and with Rust go ashmem -- Android's, in Rust since 6.12 -- and the Rust binder
 # module; genksyms here had turned all three off (olddefconfig, silently). SHA-256 module
 # signatures: hosts with a strict crypto policy (RHEL 9) refuse to make SHA-1 ones.
-# KernelSU is not built in (scripts/build_ksu_lkm.sh builds the official one as a module).
+# KernelSU built in (tools/prep_common.sh: drivers/kernelsu, the official one).
+# fgetpriority built in (tools/prep_common.sh: drivers/fgetpriority).
 # NoMount built in (tools/prep_common.sh), and tmpfs with extended attributes and ACLs: KernelSU's
 # meta modules build their overlays on tmpfs (both off in gki_defconfig and on the stock kernel).
 # CMDLINE_EXTEND: gki_defconfig's own command line (kvm-arm.mode=protected, bootconfig, ...) stays,
@@ -51,23 +52,31 @@ NF_SW="IP_NF_TARGET_TTL IP6_NF_TARGET_HL NETFILTER_XT_MATCH_ADDRTYPE IP6_NF_NAT 
 $C/scripts/config --file "$O/.config" $args -d STATIC_USERMODEHELPER \
 	-e DEBUG_INFO_BTF -e MODULE_ALLOW_BTF_MISMATCH -e MEMCG_V1 \
 	-e RUST -e GENDWARFKSYMS -d MODULE_SIG_SHA1 -e MODULE_SIG_SHA256 --set-val LOG_BUF_SHIFT 18 \
-	-d HWMON -d CORESIGHT -e PID_IN_CONTEXTIDR -e CMDLINE_EXTEND -e NOMOUNT -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
+	-d HWMON -d CORESIGHT -e PID_IN_CONTEXTIDR -e CMDLINE_EXTEND -e KSU -e NOMOUNT -e FGETPRIORITY -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
 	$(printf -- '-e %s ' $NF_SW) \
 	--set-str LOCALVERSION "$KNAME" -d LOCALVERSION_AUTO
 # The performance tuning's configuration (perf/gki.conf, OP13_PERF=1, the default)
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PERF=${OP13_PERF:-1}
+# memcomp (OP13_MEMCOMP=1, perf/memcomp): no zram, so perf/gki.conf's zram switches cannot take: set
+# and checked without them, and perf/memcomp/gki.conf after it
+PCONF=$ROOT/perf/gki.conf
+if [ "${OP13_MEMCOMP:-0}" = 1 ]; then
+	[ "$PERF" = 1 ] || { echo "config_gki: memcomp comes with the performance tuning (OP13_PERF=1)"; exit 1; }
+	PCONF=$O/../perf-gki.memcomp.conf
+	{ grep -vE '^[[:space:]]*-[-a-z]+[[:space:]]+ZRAM_' "$ROOT/perf/gki.conf"; cat "$ROOT/perf/memcomp/gki.conf"; } > "$PCONF"
+fi
 PERF_SW=
-[ "$PERF" = 1 ] && PERF_SW=$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf" | tr '\n' ' ')
+[ "$PERF" = 1 ] && PERF_SW=$(grep -vE '^[[:space:]]*(#|$)' "$PCONF" | tr '\n' ' ')
 [ -n "$PERF_SW" ] && $C/scripts/config --file "$O/.config" $PERF_SW
 $M olddefconfig >> "$O/../gki-config.log" 2>&1
-CHECK="MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND NOMOUNT TMPFS_XATTR TMPFS_POSIX_ACL $NF_SW"
+CHECK="MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY TMPFS_XATTR TMPFS_POSIX_ACL $NF_SW"
 for c in $CHECK; do
 	grep -q "^CONFIG_$c=y" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }
 done
 if [ "$PERF" = 1 ]; then
 	# every switch that did not take, then stop
-	bad=$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf" | while read -r op name val; do
+	bad=$(grep -vE '^[[:space:]]*(#|$)' "$PCONF" | while read -r op name val; do
 		case "$op" in
 		-e) grep -q "^CONFIG_$name=y" "$O/.config" ;;
 		-d) ! grep -qE "^CONFIG_$name=[ym]" "$O/.config" ;;
@@ -90,4 +99,4 @@ for c in HWMON CORESIGHT; do
 	grep -q "^# CONFIG_$c is not set" "$O/.config" || { echo "config_gki: CONFIG_$c still on"; exit 1; }
 done
 grep -q '^CONFIG_PID_IN_CONTEXTIDR=y' "$O/.config" || { echo "config_gki: CONFIG_PID_IN_CONTEXTIDR did not take"; exit 1; }
-echo "config_gki: ok ($(grep '^CONFIG_MODULE_SIG_HASH' "$O/.config")$([ "$PERF" = 1 ] && echo ", perf/gki.conf: $(grep -cvE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf") switches"))"
+echo "config_gki: ok ($(grep '^CONFIG_MODULE_SIG_HASH' "$O/.config")$([ "$PERF" = 1 ] && echo ", perf/gki.conf: $(grep -cvE '^[[:space:]]*(#|$)' "$ROOT/perf/gki.conf") switches")$([ "${OP13_MEMCOMP:-0}" = 1 ] && echo ", memcomp"))"

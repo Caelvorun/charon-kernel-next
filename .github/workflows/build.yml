@@ -14,6 +14,10 @@ on:
         description: Performance tuning (perf/, tools/perf_tune.py; from walunt236/op13_kernel_6.18)
         type: boolean
         default: true
+      memcomp:
+        description: memcomp in place of zram (perf/memcomp, from walunt236; experimental, needs perf)
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -29,6 +33,7 @@ jobs:
       CCACHE_COMPRESS: 'true'
       OP13_LOGGER: ${{ inputs.logger && '1' || '0' }}
       OP13_PERF: ${{ inputs.perf && '1' || '0' }}
+      OP13_MEMCOMP: ${{ inputs.memcomp && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -162,13 +167,6 @@ jobs:
           trap "kill $! 2>/dev/null" EXIT
           bash scripts/build_bootimg.sh
 
-      # the official KernelSU as a module for this kernel (scripts/build_ksu_lkm.sh), released with
-      # the image
-      - name: KernelSU module
-        id: ksulkm
-        continue-on-error: true
-        run: bash scripts/build_ksu_lkm.sh
-
       - name: Collect
         if: always()
         run: |
@@ -195,8 +193,7 @@ jobs:
           cp out/*.log out/*.txt dist/logs/ 2>/dev/null || true
           cp out/soc-kconfig/.config dist/logs/soc.config 2>/dev/null || true
           cp out/boot/*.img dist/ 2>/dev/null || true
-          cp out/ksu-lkm/android17-6.18_kernelsu.ko dist/ 2>/dev/null || true
-          cp out/ksu-lkm/*.log dist/logs/ 2>/dev/null || true
+          cp src/pins.lock dist/logs/ 2>/dev/null || true
           cp out/boot/*.txt out/boot/*.log out/boot/depmod.err dist/logs/ 2>/dev/null || true
           cp -r out/boot/stage/rd/lib/modules dist/layer-modules 2>/dev/null && rm -f dist/layer-modules/*.ko || true
           echo "soc modules: $(ls dist/soc/*.ko 2>/dev/null | wc -l), techpack modules: $(ls dist/tp/*.ko 2>/dev/null | wc -l)"
@@ -221,11 +218,10 @@ jobs:
           for s in "SoC modules=${{ steps.soc.outcome }}" "techpack modules=${{ steps.tp.outcome }}" \
               "OnePlus boot modules=${{ steps.oplus.outcome }}" "OnePlus extra modules=${{ steps.extra.outcome }}" \
               "OnePlus drivers and WALT=${{ steps.vendor.outcome }}" "display driver=${{ steps.display.outcome }}" \
-              "boot image=${{ steps.bootimg.outcome }}" "KernelSU module=${{ steps.ksulkm.outcome }}"; do
+              "boot image=${{ steps.bootimg.outcome }}"; do
             [ "${s#*=}" = success ] || { echo "::error::${s%%=*}: ${s#*=}"; fail=1; }
           done
           [ -f dist/boot-full.img ] || { echo "::error::no boot-full.img"; fail=1; }
-          [ -f dist/android17-6.18_kernelsu.ko ] || { echo "::error::no android17-6.18_kernelsu.ko"; fail=1; }
           # no OnePlus driver silently from the OnePlus 15 tree unless reviewed (scripts/check_op15_fallback.sh)
           bash scripts/check_op15_fallback.sh || fail=1
           [ -z "$fail" ] && echo "every step built; boot-full.img is there"

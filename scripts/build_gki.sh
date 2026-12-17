@@ -6,7 +6,7 @@ set -e
 bash "$ROOT/tools/prep_common.sh"
 bash "$ROOT/tools/config_gki.sh" "$C" "$O"
 start=$(date +%s)
-# KernelSU (scripts/build_ksu_lkm.sh, against this tree) includes SELinux's generated headers
+# KernelSU (drivers/kernelsu, built in) includes SELinux's generated headers
 # (flask.h, av_permissions.h) from the object tree: made first, so they are there for it
 { "${KMAKE[@]}" "${AFDO[@]}" -j"$J" security/selinux/ && "${KMAKE[@]}" "${AFDO[@]}" -j"$J" Image modules; } > "$ROOT/out/gki-build.log" 2>&1 || {
 	grep -E ': (fatal )?error: |\*\*\* ' "$ROOT/out/gki-build.log" | head -30

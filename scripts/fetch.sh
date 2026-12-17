@@ -4,34 +4,96 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-# path | url | revision [| mirror: the same commit elsewhere, tried when url does not answer]
+# Every input follows its latest commit, resolved when the build starts (resolve below; the commits a
+# build used are in src/pins.lock, which the workflow keeps with the logs). Ported from
+# walunt236/op13_kernel_6.18 (opt/pins.py, opt/pins.conf). How each one follows:
+#   commit:<id>          that commit, pinned: the kernel itself (every upstream merge brings hundreds
+#                        of changes; it moves only when its pin does)
+#   branch:<name>        the branch's latest commit
+#   tag:<pattern>        the highest version among the matching tags
+#   ref8550:<file>:<key> the commit the reference port (ref_8550, resolved first) records in its
+#                        provenance: its 6.18 fixes are written against that tree (src/soc must come
+#                        out as exactly the tree it records), so these follow it, not their branches
+# path | url | how [| mirror: the same repository elsewhere, tried when url does not answer]
+REF_INPUT="ref_8550|https://github.com/JiaqiLi404/android_kernel_618_for_sm8550.git|branch:main"
 INPUTS=(
-	# ACK android17-6.18-lts (6.18.67; before: 6.18.65, c22205f6c5bc; android17-6.18 at 6.18.32, ff4a6c3bb0f4)
-	"src/common|https://android.googlesource.com/kernel/common|3a182c7628ca5d85d08438b5772e0033a5a6b35a"
-	"ref_8550|https://github.com/JiaqiLi404/android_kernel_618_for_sm8550.git|c3956156ce7c4193c451dfda531fad72d35bfebb"
-	"src/soc|https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git|fc30e54174d254ff7f33622a9278e4435f6718d2"
-	"src/mods8850|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850.git|5ab2a689ff87d7d28c511f1762cf41c1b90d965a"
-	"src/mods8750|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750.git|d50b305f7da9e14715a25120a4ac7b1a4b8b97c3"
-	"src/mkbootimg|https://android.googlesource.com/platform/system/tools/mkbootimg|f5c284e8998dd8a085cf027bb518b6c2b84cf744"
-	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
-	# Qualcomm's goodix_ts and atmel_mxt_ts): tag LA.VENDOR.15.4.0.r1-21700-pakala.QSSI16.0 (SM8750).
-# CodeLinaro was unreachable for hours (2026-12-10): the same commit is in a GitHub repository that
-# merged touch-drivers with its history (a commit id names its content, so it is the same tree)
+	# ACK android17-6.18-lts, pinned: "Merge 6.18.68 into android17-6.18-lts" (before: 6.18.67, 3a182c7628ca;
+	# 6.18.65, c22205f6c5bc; android17-6.18 at 6.18.32, ff4a6c3bb0f4)
+	"src/common|https://android.googlesource.com/kernel/common|commit:32ad3c73f56946fe24e5d5c8a52c197b171d0692"
+	"src/soc|https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git|ref8550:provenance/soc-baseline.json:upstream_revision"
+	"src/mods8850|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850.git|ref8550:provenance/upstreams.json:qualcomm-modules"
+	"src/mods8750|https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750.git|branch:oneplus/sm8750_b_16.0.0_oneplus_13"
+	"src/mkbootimg|https://android.googlesource.com/platform/system/tools/mkbootimg|branch:main-kernel-build-2024"
 	# HMBird II, OnePlus' sched_ext scheduler driver (GPL-2.0): OnePlus' own release of it (the OnePlus
 	# 15's oplus_bsp_sched_ext, OnePlusOSS) ported to 6.18 and ColorOS 17 by Shaosu, with its two GKI
 	# patches (tools/prep_common.sh) and its WALT / sched_assist fixes (scripts/walt_fix.py,
 	# scripts/oplus_fix.py). Kernel side only: the scheduler itself is OnePlus' user-space plugin
 	# (libhmbirdm.so), which is not part of this kernel and not distributed with it
-	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|32a0b0273db9384a32d97da8629c2b2e2e248566"
-	"src/touch-drivers|https://git.codelinaro.org/clo/la/platform/vendor/opensource/touch-drivers.git|f76c4b66c30efea9b43a604143bbbec6b75089c4|https://github.com/Crisp-los/android_kernel_xiaomi_sm8750-modules.git"
+	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|branch:main"
+	# fgetpriority (aerath-stuff/fgetpriority, GPL-2.0), built in (tools/prep_common.sh: drivers/fgetpriority):
+	# apps can no longer probe other apps' UIDs with getpriority/setpriority/ioprio_get/ioprio_set
+	"src/fgetpriority|https://github.com/aerath-stuff/fgetpriority.git|branch:master"
+	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
+	# Qualcomm's goodix_ts and atmel_mxt_ts): the latest SM8750 release tag. CodeLinaro was unreachable
+	# for hours once (2026-12-10): then the tags of a GitHub repository that merged touch-drivers with
+	# its history, and failing that its commit of LA.VENDOR.15.4.0.r1-21700-pakala.QSSI16.0
+	"src/touch-drivers|https://git.codelinaro.org/clo/la/platform/vendor/opensource/touch-drivers.git|tag:LA.VENDOR.15.4.0.r1-*-pakala.QSSI*|https://github.com/Crisp-los/android_kernel_xiaomi_sm8750-modules.git"
 )
+TOUCH_FALLBACK=f76c4b66c30efea9b43a604143bbbec6b75089c4
+LOCK=$ROOT/src/pins.lock
+mkdir -p src && : > "$LOCK"
+
+# resolve <url> <how> [mirror]: the commit to fetch (empty when nothing answers)
+resolve() {
+	local url=$1 how=$2 mirror=$3 kind=${2%%:*} arg=${2#*:} u sha
+	case $kind in
+	commit)
+		sha=$arg ;;
+	branch)
+		for u in "$url" $mirror; do
+			sha=$(timeout 90 git ls-remote "$u" "refs/heads/$arg" 2> /dev/null | cut -f1)
+			[ -n "$sha" ] && break
+		done ;;
+	tag)
+		for u in "$url" $mirror; do
+			sha=$(timeout 90 git ls-remote --tags "$u" "refs/tags/$arg" 2> /dev/null | python3 -I -c '
+import re, sys
+c = {}
+for line in sys.stdin:
+	sha, ref = line.split()
+	name = ref[len("refs/tags/"):]
+	if name.endswith("^{}"):
+		c[name[:-3]] = sha	# an annotated tag: the commit it points to
+	else:
+		c.setdefault(name, sha)
+key = lambda s: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s)]
+print(c[max(c, key=key)] if c else "")')
+			[ -n "$sha" ] && break
+		done ;;
+	ref8550)
+		sha=$(python3 -I - "$ROOT/ref_8550/${arg%%:*}" "${arg#*:}" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+k = sys.argv[2]
+if isinstance(d, dict) and isinstance(d.get(k), str):
+	print(d[k])
+else:
+	items = d if isinstance(d, list) else next((v for v in d.values() if isinstance(v, list)), [])
+	print(next((i.get("revision", "") for i in items if isinstance(i, dict) and i.get("component") == k), ""))
+PY2
+) ;;
+	esac
+	echo "$sha"
+}
 
 fetch() {
 	local path=$1 url=$2 rev=$3 mirror=$4
-	if [ -d "$path/.git" ] && git -C "$path" rev-parse -q --verify HEAD > /dev/null; then
+	# (src/soc: the reference's integration is committed on top of it)
+	if git -C "$path" merge-base --is-ancestor "$rev" HEAD 2> /dev/null; then
 		echo "$path: present ($(git -C "$path" rev-parse --short HEAD))"
 		return
 	fi
+	rm -rf "$path"
 	mkdir -p "$path"
 	git -C "$path" init -q
 	git -C "$path" remote add origin "$url" 2> /dev/null || true
@@ -46,6 +108,25 @@ fetch() {
 	echo "$path: $(git -C "$path" rev-parse --short HEAD)"
 }
 
+# pin <path> <url> <how> [mirror]: resolve, record in src/pins.lock, print the commit; stops when nothing
+# answers (touch-drivers: its last known release commit then)
+pin() {
+	local sha
+	sha=$(resolve "$2" "$3" "$4")
+	if [ -z "$sha" ] && [ "$1" = src/touch-drivers ]; then
+		sha=$TOUCH_FALLBACK
+		echo "fetch: $1: no tag resolved, its last known release ($sha)" >&2
+	fi
+	[ -n "$sha" ] || { echo "fetch: $1: $3 did not resolve ($2)" >&2; exit 1; }
+	printf '%s\t%s\t%s\n' "$1" "$3" "$sha" >> "$LOCK"
+	echo "$sha"
+}
+
+# the reference port first: src/soc and src/mods8850 follow its provenance
+IFS='|' read -r path url how mirror <<< "$REF_INPUT"
+rev=$(pin "$path" "$url" "$how")
+fetch "$path" "$url" "$rev" ""
+
 # the OnePlus 13's own 6.6 vendor kernel (PJZ110 16.0.9, branch oneplus/sm8750_b_16.0.0_oneplus_13):
 # drivers the phone loads that neither the SM8850 SoC repo nor the modules release has (fan, LED and
 # camera regulator chips, the DCVS/SCMI helpers, the other chipsets' clocks ...), and its headers.
@@ -55,10 +136,11 @@ MSM8750_DIRS="include drivers/soc/qcom/dcvs drivers/leds/fan drivers/leds/aw210x
 	drivers/interconnect/qcom drivers/phy/qualcomm drivers/firmware/arm_scmi drivers/clk/clk.h kernel/sched/walt"
 fetch_sparse() {
 	local path=$1 url=$2 rev=$3
-	if [ -d "$path/.git" ] && git -C "$path" rev-parse -q --verify HEAD > /dev/null; then
+	if [ "$(git -C "$path" rev-parse -q --verify HEAD 2> /dev/null)" = "$rev" ]; then
 		echo "$path: present ($(git -C "$path" rev-parse --short HEAD))"
 		return
 	fi
+	rm -rf "$path"
 	mkdir -p "$path"
 	git -C "$path" init -q
 	git -C "$path" remote add origin "$url" 2> /dev/null || true
@@ -67,17 +149,17 @@ fetch_sparse() {
 	git -C "$path" -c advice.detachedHead=false checkout -q FETCH_HEAD
 	echo "$path: $(git -C "$path" rev-parse --short HEAD) (sparse)"
 }
-fetch_sparse src/msm8750 https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750.git \
-	6028f47faddaa27700f8dd3a1d83906ea8f27170 &
+MSM_URL=https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750.git
+MSM_REV=$(pin src/msm8750 "$MSM_URL" branch:oneplus/sm8750_b_16.0.0_oneplus_13)
+fetch_sparse src/msm8750 "$MSM_URL" "$MSM_REV" &
 msm_pid=$!
 
-# KernelSU: the official one (tiann/KernelSU), built as a loadable module (scripts/build_ksu_lkm.sh),
-# at a pinned commit (a new upstream push changes nothing here until this pin moves): its latest
-# when pinned (v3.3.1 and 82 commits, 2026-12-09), past v3.3.1 for 6.18's VFS namespace import
-# (6e2a78db). Its whole history and tags (blobless): its Kbuild makes the version code the
-# manager checks from `git rev-list --count HEAD`, the name from `git describe --tags`.
+# KernelSU: the official one (tiann/KernelSU), built into the kernel (tools/prep_common.sh), at main's
+# latest: the manager's CI builds follow main too. Its whole history and tags (blobless): its Kbuild
+# makes the version code the manager checks from `git rev-list --count HEAD`, the name from
+# `git describe --tags`.
 KSU_URL=https://github.com/tiann/KernelSU.git
-KSU_REV=419f6772d3a9f6c592f7135ebb19e477b6ff904b
+KSU_REV=$(pin src/KernelSU-LKM "$KSU_URL" branch:main)
 fetch_ksu() {
 	local path=src/KernelSU-LKM
 	if [ "$(git -C "$path" rev-parse -q --verify HEAD 2> /dev/null)" = "$KSU_REV" ]; then
@@ -89,6 +171,7 @@ fetch_ksu() {
 	else
 		git -C "$path" fetch -q --tags --filter=blob:none origin
 	fi
+	git -C "$path" fetch -q --filter=blob:none origin "$KSU_REV" 2> /dev/null || true
 	git -C "$path" -c advice.detachedHead=false checkout -q "$KSU_REV"
 	echo "$path: $(git -C "$path" rev-parse --short HEAD) ($(git -C "$path" describe --tags))"
 }
@@ -96,11 +179,10 @@ fetch_ksu &
 ksu_pid=$!
 
 # NoMount (maxsteeel/nomount): KernelSU modules' files redirected in the VFS instead of mounted, built
-# in (tools/prep_common.sh: fs/nomount), at a pinned commit: master's latest when pinned (v2.3.1 and
-# one fix, 2026-11-21), the version its released module pairs with. Its whole history (blobless): its
-# Makefile reports `git rev-list --count HEAD` as the version.
+# in (tools/prep_common.sh: fs/nomount), at master's latest (its fixes land there before a release
+# tag). Its whole history (blobless): its Makefile reports `git rev-list --count HEAD` as the version.
 NOMOUNT_URL=https://github.com/maxsteeel/nomount.git
-NOMOUNT_REV=6849f00a342b80338fb4398765f75f014dbcd557
+NOMOUNT_REV=$(pin src/nomount "$NOMOUNT_URL" branch:master)
 fetch_nomount() {
 	local path=src/nomount
 	if [ "$(git -C "$path" rev-parse -q --verify HEAD 2> /dev/null)" = "$NOMOUNT_REV" ]; then
@@ -112,6 +194,7 @@ fetch_nomount() {
 	else
 		git -C "$path" fetch -q --tags --filter=blob:none origin
 	fi
+	git -C "$path" fetch -q --filter=blob:none origin "$NOMOUNT_REV" 2> /dev/null || true
 	git -C "$path" -c advice.detachedHead=false checkout -q "$NOMOUNT_REV"
 	echo "$path: $(git -C "$path" rev-parse --short HEAD) ($(git -C "$path" describe --tags))"
 }
@@ -120,7 +203,8 @@ nomount_pid=$!
 
 pids=()
 for item in "${INPUTS[@]}"; do
-	IFS='|' read -r path url rev mirror <<< "$item"
+	IFS='|' read -r path url how mirror <<< "$item"
+	rev=$(pin "$path" "$url" "$how" "$mirror")
 	fetch "$path" "$url" "$rev" "$mirror" &
 	pids+=($!)
 done

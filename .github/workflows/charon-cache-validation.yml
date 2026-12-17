@@ -1,0 +1,440 @@
+name: Charon 6.18.68 layered cache validation
+
+on:
+  push:
+    branches: [research/ci-cache-61868]
+    paths: ['tools/charon_cache_stage.sh', '.github/workflows/charon-cache-validation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/port/.ccache-gki
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: ''
+      CCACHE_MAXSIZE: 3G
+      CCACHE_COMPRESS: 'true'
+      OP13_LOGGER: '0'
+      OP13_PERF: '1'
+    defaults:
+      run:
+        working-directory: port
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JlANBA/op13_kernel_6.18
+          ref: 3fe9816abbb70bc0587caf9599dc23d81176d2ff
+          path: port
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          sudo docker image prune -af > /dev/null || true
+          df -h /
+
+      # 32 GB of swap on /mnt (never less than 16): the runner has 16 GB, and lost communication when
+      # a link ran out of it (ThinLTO, test-79)
+      - name: Swap
+        run: |
+          sudo swapoff -a || true
+          avail=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)
+          size=$(( avail - 8 < 32 ? avail - 8 : 32 ))
+          [ "$size" -ge 16 ] || { echo "::error::only ${avail}G free on /mnt, no room for 16G of swap"; exit 1; }
+          sudo fallocate -l "${size}G" /mnt/op13.swap && sudo chmod 600 /mnt/op13.swap
+          sudo mkswap -q /mnt/op13.swap && sudo swapon /mnt/op13.swap
+          free -h; df -h /mnt
+
+      - name: Restore host tools (pahole, bindgen)
+        uses: actions/cache@v4
+        with:
+          path: ~/host-tools
+          key: host-tools-pahole1.30-bindgen0.72.1-noble
+
+      - name: Host packages
+        run: |
+          # LLVM 22 from apt.llvm.org: the major Android built android17-6.18 with (its pinned
+          # clang-r584948c is 22.0.1; the LTS branch moved to r596125, build.config.constants -- the
+          # kernel builds with either, and every module is ours); Ubuntu 24.04 only has up to 19, and
+          # googlesource serves the r584948c archive too slowly for every run (a54c64a)
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm-22.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev cmake cpio lz4 zstd \
+            ccache kmod python3 clang-22 lld-22 llvm-22
+          /usr/lib/llvm-22/bin/clang --version | head -1
+          # pahole (the kernel's BTF): Ubuntu 24.04's 1.25 stops at 4096 per-CPU variables and writes
+          # BTF 6.18's resolve_btfids refuses ("load BTF from vmlinux.unstripped: Invalid argument",
+          # run 45375007648); 1.30 from its release tag
+          # (pahole and bindgen are kept in ~/host-tools between runs: built once, not every time)
+          T=$HOME/host-tools
+          if [ ! -x "$T/bin/pahole" ]; then
+            git clone -q --depth 1 --branch v1.30 --recurse-submodules --shallow-submodules \
+              https://github.com/acmel/dwarves /tmp/dwarves
+            cmake -S /tmp/dwarves -B /tmp/dwarves/build -DCMAKE_BUILD_TYPE=Release -D__LIB=lib \
+              -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$T" > /dev/null
+            make -C /tmp/dwarves/build -j"$(nproc)" > /dev/null
+            make -C /tmp/dwarves/build install > /dev/null
+          fi
+          echo "$T/bin" >> "$GITHUB_PATH"
+          export PATH=$T/bin:$PATH
+          pahole --version
+          # Rust (CONFIG_RUST, as gki_defconfig: Android's ashmem is a Rust driver in 6.18, and the
+          # Rust binder module): rustc 1.91.1 as build.config.constants pins (RUSTC_VERSION), with
+          # the standard library's source, and bindgen on clang 22's libclang
+          rustup toolchain install 1.91.1 --profile minimal --component rust-src --component rustfmt > /dev/null
+          rustup default 1.91.1
+          # bindgen 0.71+ (6.18's rust/bindgen_parameters uses --with-attribute-custom-enum; Ubuntu's
+          # 0.66.1 refused it, run 45406978150)
+          [ -x "$T/bin/bindgen" ] || cargo install -q bindgen-cli --version 0.72.1 --locked --root "$T"
+          echo "LIBCLANG_PATH=/usr/lib/llvm-22/lib" >> "$GITHUB_ENV"
+          rustc --version; bindgen --version
+
+      # Small, pristine public source checkouts only. Large vendor trees
+      # are intentionally excluded until the repository's quota is measured.
+      - name: Source cache key
+        id: sourcekey
+        run: echo "fingerprint=$(sha256sum scripts/fetch.sh | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore pinned small sources
+        id: sourcecache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            port/src/mkbootimg
+            port/src/KernelSU-LKM
+            port/src/nomount
+            port/src/fgetpriority
+          key: charon-61868-source-v1-${{ steps.sourcekey.outputs.fingerprint }}
+      - name: Verify restored small sources
+        run: |
+          set -euo pipefail
+          check() {
+            [ ! -e "$1" ] && return 0
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            test -z "$(git -C "$1" status --porcelain --untracked-files=all)"
+          }
+          check src/mkbootimg f5c284e8998dd8a085cf027bb518b6c2b84cf744
+          check src/KernelSU-LKM 861089b5a268567ea4fe5a611d2e258361e8d84e
+          check src/nomount 6849f00a342b80338fb4398765f75f014dbcd557
+          check src/fgetpriority 9bd9b68658192765517405c2fbad88b68b95eec4
+      - name: Sources
+        run: bash scripts/fetch.sh
+      - name: Verify exact source revisions and measure source cache
+        id: sourceverify
+        run: |
+          set -euo pipefail
+          mkdir -p out/charon-cache
+          check() {
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            printf '%s\t%s\n' "$1" "$2" >> out/charon-cache/source-pins.tsv
+          }
+          check src/common 32ad3c73f56946fe24e5d5c8a52c197b171d0692
+          check ref_8550 c3956156ce7c4193c451dfda531fad72d35bfebb
+          check src/mods8850 5ab2a689ff87d7d28c511f1762cf41c1b90d965a
+          check src/mods8750 d50b305f7da9e14715a25120a4ac7b8b97c3
+          check src/msm8750 6028f47faddaa27700f8dd3a1d83906ea8f27170
+          check src/touch-drivers f76c4b66c30efea9b43a604143bbbec6b75089c4
+          check src/mkbootimg f5c284e8998dd8a085cf027bb518b6c2b84cf744
+          check src/KernelSU-LKM 861089b5a268567ea4fe5a611d2e258361e8d84e
+          check src/nomount 6849f00a342b80338fb4398765f75f014dbcd557
+          check src/fgetpriority 9bd9b68658192765517405c2fbad88b68b95eec4
+          test "$(git -C src/soc rev-parse HEAD^)" = fc30e54174d254ff7f33622a9278e4435f6718d2
+          test "$(git -C src/soc rev-parse HEAD^{tree})" = "$(python3 -c 'import json;print(json.load(open("ref_8550/provenance/soc-baseline.json"))["target_tree"])')"
+          git -C src/soc rev-parse HEAD^{tree} >> out/charon-cache/source-pins.tsv
+          for d in src/mkbootimg src/KernelSU-LKM src/nomount src/fgetpriority; do
+            test -z "$(git -C "$d" status --porcelain --untracked-files=all)"
+          done
+          size=$(du -sk src/mkbootimg src/KernelSU-LKM src/nomount src/fgetpriority | awk '{s+=$1} END{print s}')
+          echo "$size KiB" | tee out/charon-cache/source-size.txt
+          if [ "$size" -le 262144 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save pristine small sources
+        if: steps.sourcecache.outputs.cache-hit != 'true' && steps.sourceverify.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            port/src/mkbootimg
+            port/src/KernelSU-LKM
+            port/src/nomount
+            port/src/fgetpriority
+          key: charon-61868-source-v1-${{ steps.sourcekey.outputs.fingerprint }}
+
+      - name: Install audited config overlay
+        run: |
+          cp ../tools/charon_capability_gaps.sh tools/
+          bash -n tools/charon_capability_gaps.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/build_gki.sh")
+          s = p.read_text()
+          anchor = 'bash "$ROOT/tools/config_gki.sh" "$C" "$O"'
+          assert s.count(anchor) == 1, "upstream config anchor changed"
+          p.write_text(s.replace(anchor, anchor + chr(10) + 'bash "$ROOT/tools/charon_capability_gaps.sh"'))
+          # Exact compiler content checks; no timestamp-based shortcuts.
+          p = Path("scripts/env.sh")
+          s = p.read_text()
+          p.write_text(s.replace(" CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime", ""))
+          PY
+          bash -n scripts/build_gki.sh scripts/env.sh
+          # memcomp and the old vendor ZRAM stack must not coexist.
+          # Only the exact upstream-declared replacements may be omitted.
+          python3 - <<'PY'
+          from pathlib import Path
+          expected = {"zram", "oplus_bsp_hybridswap_zram", "oplus_bsp_zram_opt",
+                      "oplus_exit_mm_optimize", "oplus_bsp_fg_protect"}
+          def canon(x):
+              return Path(x.strip()).name.removesuffix(".ko").replace("-", "_")
+          donor = Path("patches/memcomp/mods-drop.txt")
+          drop = {canon(x) for x in donor.read_text().splitlines()
+                  if x.strip() and not x.lstrip().startswith("#")}
+          assert drop == expected, f"memcomp drop list drift: {drop}"
+          report = Path("out/charon-gaps")
+          report.mkdir(parents=True, exist_ok=True)
+          (report / "memcomp-excluded-modules.txt").write_text("\n".join(sorted(drop)) + "\n")
+          stock = Path("device/op13/stock")
+          removed = []
+          for name in ("first_stage.load", "vendor_dlkm.load", "system_dlkm.load"):
+              p = stock / name
+              lines = p.read_text().splitlines(keepends=True)
+              for line in lines:
+                  if canon(line) in drop:
+                      removed.append(f"{name}\t{canon(line)}\n")
+              p.write_text("".join(line for line in lines if canon(line) not in drop))
+          assert any(x.endswith("\tzram\n") for x in removed), "expected obsolete zram in stock list"
+          (report / "memcomp-load-list-diff.tsv").write_text("".join(removed))
+          p = Path("scripts/build_bootimg.sh")
+          s = p.read_text()
+          a = '\t[ -f "$f" ] || continue\n\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'
+          assert s.count(a) == 1, "boot copy anchor drift"
+          case = '\tcase "$(basename "$f" | tr \'-\' \'_\')" in ' + '|'.join(n + '.ko' for n in sorted(drop)) + ') continue ;; esac\n'
+          p.write_text(s.replace(a, '\t[ -f "$f" ] || continue\n' + case + '\tllvm-strip --strip-debug -o "$K/$(basename "$f")" "$f"'))
+          PY
+          bash -n scripts/build_bootimg.sh
+      - name: Measure toolchain and build recipe identity
+        id: identity
+        run: |
+          set -euo pipefail
+          mkdir -p out/charon-cache
+          cp ../tools/charon_cache_stage.sh tools/
+          bash -n tools/charon_cache_stage.sh
+          {
+            /usr/lib/llvm-22/bin/clang --version
+            /usr/lib/llvm-22/bin/ld.lld --version
+            rustc --version --verbose
+            bindgen --version
+            pahole --version
+            ccache --version
+            dpkg-query -W clang-22 lld-22 llvm-22
+            sha256sum /usr/lib/llvm-22/bin/{clang,ld.lld,llvm-ar,llvm-strip}
+            sha256sum "$(rustup which rustc)" "$(command -v bindgen)" "$(command -v pahole)"
+            find /usr/lib/llvm-22/lib -maxdepth 1 -name 'libclang.so*' -print0 | sort -z | xargs -0 -r sha256sum
+            ldd /usr/lib/llvm-22/bin/clang | awk '/=> \/.* / {print $3}' | sort -u | xargs -r sha256sum
+          } > out/charon-cache/toolchain.txt
+          grep -q 'clang version 22[.]' out/charon-cache/toolchain.txt
+          {
+            git rev-parse HEAD
+            git ls-files -z scripts tools device patches perf | xargs -0 sha256sum
+            sha256sum tools/charon_capability_gaps.sh tools/charon_cache_stage.sh
+            cat out/charon-cache/source-pins.tsv
+            printf 'OP13_PERF=%s OP13_LOGGER=%s\n' "$OP13_PERF" "$OP13_LOGGER"
+          } > out/charon-cache/recipe.txt
+          echo "toolchain=$(sha256sum out/charon-cache/toolchain.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "recipe=$(sha256sum out/charon-cache/recipe.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore GKI object cache
+        id: gkicache
+        uses: actions/cache/restore@v4
+        with:
+          path: port/.ccache-gki
+          key: charon-61868-v2-gki-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            charon-61868-v2-gki-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-
+            charon-61868-v2-gki-${{ steps.identity.outputs.toolchain }}-
+      - name: Build GKI kernel
+        id: gki
+        run: |
+          bash tools/charon_cache_stage.sh gki bash scripts/build_gki.sh
+          test -s out/gki/arch/arm64/boot/Image
+          test -s out/gki/Module.symvers
+          test -s out/charon-gaps/capability.tsv
+      - name: Save GKI object cache immediately
+        if: steps.gki.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: port/.ccache-gki
+          key: charon-61868-v2-gki-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore vendor object cache
+        id: vendorcache
+        uses: actions/cache/restore@v4
+        with:
+          path: port/.ccache-vendor
+          key: charon-61868-v2-vendor-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}-final
+          restore-keys: |
+            charon-61868-v2-vendor-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-
+            charon-61868-v2-vendor-${{ steps.identity.outputs.toolchain }}-
+      - name: Select isolated vendor cache
+        run: |
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/port/.ccache-vendor" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=6G" >> "$GITHUB_ENV"
+
+      - name: Build SoC modules (sun)
+        id: soc
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh soc bash scripts/build_soc.sh
+
+      - name: Build techpack modules (sun)
+        id: tp
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh tp bash scripts/build_tp.sh
+
+      - name: Save vendor cache after SoC and Techpacks
+        if: always() && steps.identity.outcome == 'success' && steps.gki.outcome == 'success' && steps.vendorcache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: port/.ccache-vendor
+          key: charon-61868-v2-vendor-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}-soc-tp
+
+      - name: Build OnePlus boot modules
+        id: oplus
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh oplus bash scripts/build_oplus.sh
+
+      - name: Build OnePlus extra modules (touch)
+        id: extra
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh extra bash scripts/build_extra.sh
+
+      # (WALT too: scripts/build_walt.sh, run by build_vendor.sh between OnePlus' modules it needs and
+      # those that need it)
+      - name: Build every other OnePlus driver (from OnePlus' Bazel definitions) and WALT
+        id: vendor
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh vendor bash scripts/build_vendor.sh
+
+      # msm_drm from the OnePlus 13's own display sources with OnePlus' display extension: it links
+      # against OnePlus' modules, so after them; build_tp.sh's OnePlus 15 one stays if it fails
+      - name: Display driver (the OnePlus 13's, with OnePlus' extension)
+        id: display
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh display bash scripts/build_display.sh
+
+      # saved before the boot image: a runner lost in its relink (ThinLTO, test-79) took every
+      # compile of the run with it
+      - name: Save vendor cache before boot packaging
+        if: always() && steps.identity.outcome == 'success' && steps.gki.outcome == 'success' && steps.vendorcache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: port/.ccache-vendor
+          key: charon-61868-v2-vendor-${{ steps.identity.outputs.toolchain }}-${{ steps.identity.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}-final
+      - name: Select GKI cache for boot relink
+        run: |
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/port/.ccache-gki" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=3G" >> "$GITHUB_ENV"
+
+      # memory printed every two minutes, so a lost runner's log still says whether it was memory
+      - name: Boot image
+        id: bootimg
+        continue-on-error: true
+        run: |
+          (while sleep 120; do echo "mem: $(free -m | awk '/^Mem/{print "used " $3 "M avail " $7 "M"} /^Swap/{print "swap " $3 "M"}' | paste -sd' ')" \
+            "top: $(ps -eo rss=,comm= --sort=-rss | head -2 | awk '{printf "%s %dM; ", $2, $1/1024}')"; done) &
+          trap "kill $! 2>/dev/null" EXIT
+          bash tools/charon_cache_stage.sh bootimg bash scripts/build_bootimg.sh
+
+      # the official KernelSU as a module for this kernel (scripts/build_ksu_lkm.sh), released with
+      # the image
+      - name: Select vendor cache for LKM
+        run: |
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/port/.ccache-vendor" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=6G" >> "$GITHUB_ENV"
+      - name: KernelSU module
+        id: ksulkm
+        continue-on-error: true
+        run: bash tools/charon_cache_stage.sh ksulkm bash scripts/build_ksu_lkm.sh
+
+      - name: Collect
+        if: always()
+        run: |
+          ccache -s || true
+          mkdir -p dist/gki dist/soc dist/logs
+          cp out/gki/arch/arm64/boot/Image out/gki/.config out/gki/Module.symvers \
+            out/gki/include/config/kernel.release dist/gki/ 2>/dev/null || true
+          [ -d out/gki-staging ] && cp -r out/gki-staging dist/gki/ || true
+          find src/soc -name '*.ko' -exec cp {} dist/soc/ \; 2>/dev/null || true
+          cp src/soc/Module.symvers dist/soc/ 2>/dev/null || true
+          mkdir -p dist/tp && cp out/tpmods/*.ko dist/tp/ 2>/dev/null || true
+          cp -r out/tp-log dist/logs/ 2>/dev/null || true
+          mkdir -p dist/oplus && cp out/oplusmods/*.ko dist/oplus/ 2>/dev/null || true
+          cp -r out/oplus-log dist/logs/ 2>/dev/null || true
+          mkdir -p dist/extra && cp out/extramods/*.ko dist/extra/ 2>/dev/null || true
+          cp -r out/extra-log dist/logs/ 2>/dev/null || true
+          mkdir -p dist/vendor && cp out/vendormods/*.ko dist/vendor/ 2>/dev/null || true
+          cp -r out/vendor-log dist/logs/ 2>/dev/null || true
+          mkdir -p dist/walt && cp out/waltmods/*.ko dist/walt/ 2>/dev/null || true
+          cp -r out/walt-log dist/logs/ 2>/dev/null || true
+          cp -r out/display-log dist/logs/ 2>/dev/null && rm -f dist/logs/display-log/*.ko || true
+          cp out/vendor/modules.json out/vendor/plan.txt dist/logs/ 2>/dev/null || true
+          cp -r out/boot/full dist/logs/full-lists 2>/dev/null || true
+          cp out/*.log out/*.txt dist/logs/ 2>/dev/null || true
+          cp out/soc-kconfig/.config dist/logs/soc.config 2>/dev/null || true
+          cp out/boot/*.img dist/ 2>/dev/null || true
+          cp out/ksu-lkm/android17-6.18_kernelsu.ko dist/ 2>/dev/null || true
+          cp out/ksu-lkm/*.log dist/logs/ 2>/dev/null || true
+          cp out/boot/*.txt out/boot/*.log out/boot/depmod.err dist/logs/ 2>/dev/null || true
+          cp -r out/boot/stage/rd/lib/modules dist/layer-modules 2>/dev/null && rm -f dist/layer-modules/*.ko || true
+          echo "soc modules: $(ls dist/soc/*.ko 2>/dev/null | wc -l), techpack modules: $(ls dist/tp/*.ko 2>/dev/null | wc -l)"
+          cp -r out/charon-gaps out/charon-cache dist/logs/ 2>/dev/null || true
+          if [ -s dist/boot-full.img ]; then sha256sum dist/boot-full.img > dist/boot-full.img.sha256; fi
+          du -sh dist/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: charon-61868-layered-cache-${{ github.run_number }}
+          path: port/dist/
+          retention-days: 14
+
+      # The build steps above go on after a failure (continue-on-error), so the rest still builds and
+      # the logs are uploaded -- which alone marks the run green whatever failed (run 46434057203:
+      # no SoC module and no image, "success"). The run fails here if any of them failed, or if
+      # there is no boot-full.img. (A good build has no failed step: modules that do not build are
+      # dropped inside the steps.)
+      - name: Result
+        if: always()
+        run: |
+          fail=
+          for s in "SoC modules=${{ steps.soc.outcome }}" "techpack modules=${{ steps.tp.outcome }}" \
+              "OnePlus boot modules=${{ steps.oplus.outcome }}" "OnePlus extra modules=${{ steps.extra.outcome }}" \
+              "OnePlus drivers and WALT=${{ steps.vendor.outcome }}" "display driver=${{ steps.display.outcome }}" \
+              "boot image=${{ steps.bootimg.outcome }}" "KernelSU module=${{ steps.ksulkm.outcome }}"; do
+            [ "${s#*=}" = success ] || { echo "::error::${s%%=*}: ${s#*=}"; fail=1; }
+          done
+          [ -f dist/boot-full.img ] || { echo "::error::no boot-full.img"; fail=1; }
+          [ -f dist/android17-6.18_kernelsu.ko ] || { echo "::error::no android17-6.18_kernelsu.ko"; fail=1; }
+          # no OnePlus driver silently from the OnePlus 15 tree unless reviewed (scripts/check_op15_fallback.sh)
+          bash scripts/check_op15_fallback.sh || fail=1
+          [ -s dist/logs/charon-gaps/capability.tsv ] || { echo "::error::missing capability evidence"; fail=1; }
+          # No missing vendor modules except the upstream's explicit memcomp exclusions.
+          [ -f out/vendor-log/failed.txt ] && [ ! -s out/vendor-log/failed.txt ] || { echo "::error::vendor omissions remain"; cat out/vendor-log/failed.txt || true; fail=1; }
+          for d in out/boot/stage/rd/lib/modules out/boot/stage/rd-full/lib/modules; do
+            [ -d "$d" ] || { echo "::error::missing module layer $d"; fail=1; continue; }
+            for m in zram oplus_bsp_hybridswap_zram oplus_bsp_zram_opt oplus_exit_mm_optimize oplus_bsp_fg_protect; do
+              if find "$d" -maxdepth 1 -name "$m.ko" -print -quit | grep -q .; then echo "::error::incompatible $m in $d"; fail=1; fi
+            done
+          done
+          for m in sched-walt sched-penalty oplus_bsp_close_loop; do
+            [ -s "out/waltmods/$m.ko" ] || { echo "::error::missing WALT $m"; fail=1; }
+          done
+          [ -z "$fail" ] && echo "every step built; experimental boot-full.img is there"
+          [ -z "$fail" ]

@@ -10,6 +10,25 @@ def validate_url(url):
     u=urllib.parse.urlsplit(url)
     require(u.scheme=="https" and u.hostname and not u.username and not u.password,"HTTPS OTA link required")
     return url
+def resolve_ota_url(url):
+    # Use the OTA client's own documented download protocol to resolve
+    # the vendor's public downloadCheck endpoint before using byte ranges.
+    import httpx
+    from oplus_ota.protocol import DOWNLOAD_HEADERS
+    validate_url(url)
+    try:
+        with httpx.Client(headers=DOWNLOAD_HEADERS, follow_redirects=True, timeout=45) as c:
+            with c.stream("GET",url,headers={"Range":"bytes=0-0","Accept-Encoding":"identity"}) as r:
+                print("OTA endpoint status:",r.status_code, "redirects:",len(r.history),flush=True)
+                require(r.status_code==206,"OTA endpoint did not provide a valid partial response")
+                require(re.fullmatch(r"bytes 0-0/[1-9][0-9]*",r.headers.get("content-range","")),"OTA endpoint missing valid Content-Range")
+                require("json" not in r.headers.get("content-type","").lower(),"OTA server returned JSON instead of ZIP")
+                final=validate_url(str(r.url))
+                require(next(r.iter_bytes(chunk_size=1),b"")==b"P","Not an OTA ZIP")
+                return final
+    except httpx.HTTPError:
+        raise ValueError("OTA endpoint connection failed") from None
+
 class RemoteZIP(io.RawIOBase):
     """Bounded HTTP range reader for ZIP central directory and small metadata."""
     def __init__(self,url):
@@ -17,7 +36,7 @@ class RemoteZIP(io.RawIOBase):
         _,self.size=self.fetch(0,1)
     def fetch(self,start,n):
         require(0<n<=16*1024*1024,"Metadata range exceeds limit")
-        req=urllib.request.Request(self.url,headers={"Range":f"bytes={start}-{start+n-1}","Accept-Encoding":"identity"})
+        req=urllib.request.Request(self.url,headers={"Range":f"bytes={start}-{start+n-1}","Accept-Encoding":"identity","User-Agent":"okhttp/3.12.12"})
         try:
             with urllib.request.urlopen(req,timeout=60) as r:
                 require(r.status==206,"Server did not honor HTTP Range")
@@ -97,7 +116,7 @@ def run(a):
     else:
         require(source=="explicit-url","Unknown source")
         url=os.environ.get("OTA_URL","")
-    validate_url(url)
+    url=resolve_ota_url(url)
     remote=RemoteZIP(url)
     with zipfile.ZipFile(remote) as z:
         m=z.getinfo("META-INF/com/android/metadata")
@@ -108,7 +127,7 @@ def run(a):
     with tempfile.TemporaryDirectory(prefix="charon-ota-") as d:
         tmp=P(d);out=tmp/"images";out.mkdir()
         # Avoid exposing expiring signed URLs (including tool error logs).
-        cmd=["payload_dumper",url,"-i",",".join(parts),"-o",str(out),"-t","4"]
+        cmd=["payload_dumper",url,"-U","okhttp/3.12.12","-i",",".join(parts),"-o",str(out),"-t","4"]
         r=subprocess.run(cmd,capture_output=True,timeout=1000)
         require(r.returncode==0,"Partition extraction failed; URL or operation support may need review")
         report={"source":source,"model":model,"metadata":meta,"ota_bytes":remote.size,"metadata_range_bytes":remote.bytes,"extractor":"payload-dumper-rust 0.8.4 (verification enabled)","partitions":{}}

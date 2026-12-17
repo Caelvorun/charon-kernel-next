@@ -1,0 +1,68 @@
+name: Charon OTA partition analysis
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: OnePlus model (CN)
+        default: PJZ110
+        type: choice
+        options: [PJZ110]
+      expected_build:
+        description: Optional exact post-build or build substring to require
+        type: string
+        default: ''
+      source:
+        description: Query latest full OTA or use repository secret CHARON_OTA_URL
+        type: choice
+        options: [latest-cn, explicit-url]
+        default: latest-cn
+      partitions:
+        description: Comma-separated allowed boot-chain partitions
+        type: string
+        default: boot,init_boot,vendor_boot,dtbo,vbmeta
+permissions:
+  contents: read
+concurrency:
+  group: ota-analysis-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed-version extraction tools
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/rhythmcache/payload-dumper-rust/releases/download/payload-dumper-rust-v0.8.4/payload_dumper-linux-x86_64.zip -o /tmp/dumper.zip
+          echo 'd2a7cf4d8ef4daa73ebd34e0c6f77eb6c116a1745a1b31ad897e9ce2b2f54151  /tmp/dumper.zip' | sha256sum -c -
+          unzip -q /tmp/dumper.zip -d /tmp/charon-dumper
+          dumper=$(find /tmp/charon-dumper -type f -name payload_dumper)
+          test -f "$dumper"
+          sudo install -m755 "$dumper" /usr/local/bin/payload_dumper
+          payload_dumper --version
+          python3 -m venv /tmp/charon-ota-env
+          /tmp/charon-ota-env/bin/pip download --no-deps --only-binary=:all: -d /tmp oplus-ota==0.1.0
+          echo '40b96706e9bf5ea84e1c0952f2f8fc95d66282dea1e51e7e1564faf7c438e504  /tmp/oplus_ota-0.1.0-py3-none-any.whl' | sha256sum -c -
+          /tmp/charon-ota-env/bin/pip install /tmp/oplus_ota-0.1.0-py3-none-any.whl
+          echo /tmp/charon-ota-env/bin >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 'https://android.googlesource.com/platform/external/avb/+/761178607206f4cb2af79ed9eec52d8cbd814adb/avbtool.py?format=TEXT' | base64 -d > /tmp/charon-avbtool.py
+          echo 'e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b  /tmp/charon-avbtool.py' | sha256sum -c -
+      - name: Run offline tests
+        run: python3 -m unittest discover -s tools -p test_charon_ota.py -v
+      - name: Fetch selected official OTA partitions and analyze
+        env:
+          OTA_SOURCE: ${{ inputs.source }}
+          OTA_MODEL: ${{ inputs.model }}
+          OTA_EXPECTED: ${{ inputs.expected_build }}
+          OTA_PARTITIONS: ${{ inputs.partitions }}
+          OTA_URL: ${{ secrets.CHARON_OTA_URL }}
+        run: python3 tools/charon_ota.py --avbtool /tmp/charon-avbtool.py --report ota-report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: charon-ota-analysis-${{ github.run_id }}
+          path: ota-report/
+          if-no-files-found: error
+          retention-days: 14

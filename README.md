@@ -2,14 +2,15 @@
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Charon Next status:** independent clean candidate; no device validation yet. Upstream test-76 reports ColorOS 16/17 testing. Those reports are not Charon acceptance. Actual module-load errors and ACK SELinux policy capability are retained. See [build notes](docs/CHARON-NEXT.md).
+**Charon Next status:** independent clean candidate; **no real-device validation yet**. Upstream test-76 / test-93 reports ColorOS 16/17 testing; those upstream reports are **not** Charon Next device acceptance. Actual module-load errors and ACK SELinux policy capability are retained. See [build notes](docs/CHARON-NEXT.md), [AK3 install & rollback guide](docs/AK3-INSTALL-AND-ROLLBACK.md), and [session review & ledger](docs/SESSION-REVIEW-2026-12-19.md).
 
 | | |
 |:--|:--|
-| **Device** | OnePlus 13 (SM8750) |
-| **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 |
-| **Kernel** | ACK `android17-6.18-lts` at 6.18.65, built with LLVM 22 |
-| **Root** | Clean: no root module built or bundled |
+| **Device** | OnePlus 13 (SM8750 / `sun` / `PJZ110`) |
+| **Upstream-reported ROMs (reference only)** | ColorOS 16.0.10 CN (stock `6.6.118-android15-8`) and ColorOS 17 — not yet Charon device-verified |
+| **Kernel (`main` baseline)** | ACK `android17-6.18-lts` at 6.18.65 (upstream `palazik` `5a43872f`), built with LLVM 22 |
+| **6.18.68 / test-93 branches** | `integration/ak3-61868-capability-gaps` (CI build `50102081287`) & `integration/upstream-test93` (`c9d486fe`, not yet merged to `main`) |
+| **Root** | `main` baseline is clean (no built-in root); independent AK3 workflow packages optional KernelSU LKM separately (`init_boot_auto_patch=false`) |
 | **Downloads** | [Upstream releases (reference only)](https://github.com/palazik/op13_kernel_6.18/releases) |
 
 ## Features

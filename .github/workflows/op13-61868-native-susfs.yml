@@ -108,9 +108,43 @@ jobs:
           test "$(git -C "$SUS" rev-parse HEAD)" = ddea280083df656ddf0bc60c5c6b2d75b08d097d
           P="$SUS/kernel_patches"
           git -C "$KSU" apply --check "$P/KernelSU/10_enable_susfs_for_ksu.patch"
-          git -C "$C" apply --check "$P/50_add_susfs_in_gki-android17-6.18.patch"
+          SUS_PATCH="$ROOT/out/50_add_susfs_in_gki-android17-6.18.rebased.patch"
+          mkdir -p "$ROOT/out"
+          python3 - "$P/50_add_susfs_in_gki-android17-6.18.patch" "$SUS_PATCH" <<'PYPATCH'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1]).read_text()
+          old_stat = (
+              "@@ -207,6 +223,19 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,\n"
+              " \t\t\t\t  STATX_ATTR_DAX);\n"
+          )
+          new_stat = (
+              "@@ -210,7 +226,20 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,\n"
+              " \t\t\t\t  STATX_ATTR_DAX |\n"
+              " \t\t\t\t  STATX_ATTR_VERITY);\n"
+          )
+          assert p.count(old_stat) == 1, "fs/stat.c hunk anchor missing"
+          p = p.replace(old_stat, new_stat, 1)
+          old_mem = (
+              "@@ -78,6 +78,9 @@\n"
+              " #include <linux/ptrace.h>\n"
+              " #include <linux/vmalloc.h>\n"
+              " #include <linux/sched/sysctl.h>\n"
+          )
+          new_mem = (
+              "@@ -78,7 +78,10 @@\n"
+              " #include <linux/ptrace.h>\n"
+              " #include <linux/vmalloc.h>\n"
+              " #include <linux/sched/sysctl.h>\n"
+              " #include <linux/memcomp.h>\n"
+          )
+          assert p.count(old_mem) == 1, "mm/memory.c hunk anchor missing"
+          p = p.replace(old_mem, new_mem, 1)
+          Path(sys.argv[2]).write_text(p)
+          PYPATCH
+          git -C "$C" apply --check "$SUS_PATCH"
           git -C "$KSU" apply "$P/KernelSU/10_enable_susfs_for_ksu.patch"
-          git -C "$C" apply "$P/50_add_susfs_in_gki-android17-6.18.patch"
+          git -C "$C" apply "$SUS_PATCH"
           cp "$P"/fs/* "$C/fs/"
           cp "$P"/include/linux/* "$C/include/linux/"
           ln -sfn ../../KernelSU-LKM/kernel "$C/drivers/kernelsu"

@@ -301,7 +301,7 @@ jobs:
           grep -qx CONFIG_NOMOUNT=y out/gki/.config
           grep -qx CONFIG_SCHED_CLASS_EXT=y out/gki/.config
           grep -qx CONFIG_MEMCOMP=y out/gki/.config
-          grep -qx CONFIG_CFI_CLANG=y out/gki/.config
+          grep -qx CONFIG_CFI=y out/gki/.config
           grep -qx CONFIG_SHADOW_CALL_STACK=y out/gki/.config
           grep -qx CONFIG_HARDENED_USERCOPY=y out/gki/.config
           test -s out/boot/boot-full.img

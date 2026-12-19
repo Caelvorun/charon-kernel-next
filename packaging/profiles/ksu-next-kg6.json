@@ -1,0 +1,29 @@
+{
+  "profile": "ksu-next-kg6",
+  "source_status": "dev-artifact",
+  "upstream": "KernelSU-Next",
+  "artifact_tag": "kg6",
+  "vermagic_reference": "6.18.65-4k-gc22205f6c5bc",
+  "physical_device_verified": false,
+  "coloros_300_boot_fixed": false,
+  "security_baseline": ["kCFI", "SCS", "HARDENED_USERCOPY"],
+  "susfs_autoload_default": false,
+  "notes": "Dev artifact only; never commit closed/dev binaries. Supply matching Image, kernelsu.ko, ksud, and optional susfs_guard at assembly time and pin SHA-256 digests with --strict.",
+  "files": {
+    "kernelsu.ko": {
+      "sha256": null,
+      "pin_required": true,
+      "role": "KernelSU-Next dev kg6 LKM (vermagic must match Image commit)"
+    },
+    "tools/ksud": {
+      "sha256": null,
+      "pin_required": true,
+      "role": "KernelSU-Next ksud binary (hosts optional post-fs-data SUSFS guard autoload)"
+    },
+    "susfs_guard": {
+      "sha256": null,
+      "pin_required": false,
+      "role": "Optional SUSFS guard module autoloaded by ksud during post-fs-data"
+    }
+  }
+}

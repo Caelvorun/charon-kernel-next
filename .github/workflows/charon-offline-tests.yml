@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s preflight -v
-          python3 preflight/runner.py static --root .
+          python3 preflight/runner.py --report /tmp/charon-static.json static --root .
       - name: Run tools offline tests (including AK3 install/rollback simulation)
         run: |
           set -euo pipefail

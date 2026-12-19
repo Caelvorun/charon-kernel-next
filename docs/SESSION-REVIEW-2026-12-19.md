@@ -87,3 +87,25 @@
 - [ ] OTA、SDDC 和缓存 Actions artifact 记录将于 2027-01-01（UTC+8）到期；AK3 artifact 将于 2027-01-17 01:15（UTC+8）到期。及时评估和归档必要证据，避免公开隐私或未获授权的文件。
 
 推荐顺序：固定当前 ROM 与恢复路径；复核上游和 AK3；完成容量与离线门禁；再做分阶段设备验证。缓存、SDDC 和 NPU 按独立研究线推进。
+
+## PR #4–#10 对账与分项进度（2026-12-19 更新）
+
+| PR | 合入提交 / 状态 | 核心变更 | CI / 验证 |
+|---|---|---|---|
+| PR #4 | `83cfc108` (已合入) | 新增 `tools/test_charon_ak3_install_sim.py` 与 `.github/workflows/charon-offline-tests.yml` 离线 CI | 绿 |
+| PR #5 | `49eddbf1` (已合入) | 审计 `palazik/op13_kernel_6.18` test-95 (`ddd6fdf7`)，暂存充电补丁 `a8859c89` | Run `50438402352` 绿 |
+| PR #6 | `8b896263` (已合入) | 审计 `walunt236/op13_kernel_6.18` (`6485ec57`)，暂存 `209073ea` 与 `3d621493`；排除关 kCFI/SCS/HARDENED_USERCOPY 提交 | Run `50440087001` 绿 |
+| PR #7 | `e441e961` (已合入) | 修复 `docs/UPSTREAM-SYNC-TEST95-2026-12-19.md` 乱码与表格断行 | 绿 |
+| PR #8 | 已合入 | 参考 AK3 静态拆解、`tools/ak3_assembly.py`、`packaging/k618-tuning/` 与离线结构检查 | 绿 |
+| PR #9 | 已合入 | 修正 `docs/AK3-ASSEMBLY.md` 中 HMBird II 映射至上游 `JlANBA/op13_hmbird_II_6.18` | 绿 |
+| PR #10 | `87942156` (已合入) | 将 `a8859c89`、`209073ea`、`3d621493` 正式接入 `.github/workflows/build.yml` 幂等构建步骤并硬拦截关闭安全硬化；新增 `tools/test_build_patch_integration.py` | Run `50445070818` 绿 |
+
+### 专题分支审计结论（待逐项推进）
+
+- **HMBird II 上游引用**：`upstream/palazik-main` 的 `scripts/fetch.sh`（`src/hmbird` 指向 `JlANBA/op13_hmbird_II_6.18`）与 `scripts/build_walt.sh hmbird` 已验证存在，可作为下一批 PR 迁入构建链；`libhmbirdm.so` 仅作为哈希锁定闭源用户态插件二进制引入。
+- **memcomp（LZ4KD / SDDC / ZMS）**：`research/memcomp-lz4kd-guest-61868`（Run `49853586355` 绿）、`research/memcomp-sddc-zs-61868`（Run `50111937737` 绿）、`research/memcomp-zms-policy-61868`（Run `50089154775` 绿）、`research/memcomp-zms-transaction-61868`（Run `50091131522` 绿）均在独立 ARM64 guest 通过；尚未接入主线 live memcomp hooks，默认保持 LZ4 不变。
+- **SUSFS 实验分支**：`exp/op13-61868-native-susfs`（`b545e1b`）最近一次 Run `49831420699` 结论为 `failure`（日志无步骤失败输出或已过期），需重新触发或排查工作流后再评估。
+- **配置能力补齐**：`integration/ak3-61868-capability-gaps`（Run `50102081287` 绿）含 `tools/charon_capability_gaps.sh`，但相对 `main` 分叉较早，不可整分支合并（否则会删除 PR #1–#10 新增目录）；须按批 cherry-pick。
+- **分层缓存**：`research/ci-cache-61868` Run `50112036229` 绿，待冷/热量化对比。
+- **`integration/upstream-test93`**：相对 `main` 分叉较早，整分支合并会删除 PR #1–#10 新增门禁/封包/文档，**严禁整分支合并**；仅允许选择性回迁单个提交。
+- **验证边界**：以上全部项目均**未实机验证**；ColorOS 17.0.2.300 开机问题上游仍未修复。

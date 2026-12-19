@@ -1,0 +1,23 @@
+diff --git a/tools/prep_common.sh b/tools/prep_common.sh
+index 2fce63d..04f5d0e 100755
+--- a/tools/prep_common.sh
++++ b/tools/prep_common.sh
+@@ -865,6 +865,18 @@ fi
+ 
+ # KernelSU is not built in: the official one is a loadable module (scripts/build_ksu_lkm.sh)
+ 
++# HMBird II GKI patches (src/hmbird, pinned in scripts/fetch.sh): verifier RCU/loop fixes and
++# sched_assist fair.c guards for sched_ext tasks. Idempotent; only applied when OP13_HMBIRD!=0.
++if [ "${OP13_HMBIRD:-1}" != 0 ] && [ -d "$ROOT/src/hmbird/patches/hmbird-ii" ]; then
++	for p in "$ROOT"/src/hmbird/patches/hmbird-ii/*.patch; do
++		[ -f "$p" ] || { echo "HMBird: no patches in src/hmbird (scripts/fetch.sh)"; exit 1; }
++		git -C "$C" apply --reverse --check "$p" 2> /dev/null && continue
++		git -C "$C" apply --check "$p" || { echo "HMBird: $(basename "$p") does not apply"; exit 1; }
++		git -C "$C" apply "$p"
++		echo "HMBird: $(basename "$p")"
++	done
++fi
++
+ # built-in initramfs (our module layer) unpacked after the bootloader's ramdisks, so it wins
+ python3 -I - "$REF" "$C" <<'PY'
+ import sys

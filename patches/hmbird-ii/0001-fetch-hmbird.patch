@@ -1,0 +1,15 @@
+diff --git a/scripts/fetch.sh b/scripts/fetch.sh
+index 62380a4..3da4d7d 100755
+--- a/scripts/fetch.sh
++++ b/scripts/fetch.sh
+@@ -16,6 +16,10 @@ INPUTS=(
+ 	# Qualcomm's touch-drivers techpack, which OnePlus' release leaves out (qts, st_fts, focaltech_fts,
+ 	# Qualcomm's goodix_ts and atmel_mxt_ts): tag LA.VENDOR.15.4.0.r1-21700-pakala.QSSI16.0 (SM8750)
+ 	"src/touch-drivers|https://git.codelinaro.org/clo/la/platform/vendor/opensource/touch-drivers.git|f76c4b66c30efea9b43a604143bbbec6b75089c4"
++	# HMBird II (oplus_bsp_sched_ext, GPL-2.0): JlANBA/op13_hmbird_II_6.18 upstream reference
++	# (precedent: palazik fetch.sh src/hmbird). Kernel side + GKI patches only;
++	# libhmbirdm.so is the sole closed-source ColorOS user-space plugin (hash-pinned externally, never committed).
++	"src/hmbird|https://github.com/JlANBA/op13_hmbird_II_6.18.git|32a0b0273db9384a32d97da8629c2b2e2e248566"
+ )
+ 
+ fetch() {

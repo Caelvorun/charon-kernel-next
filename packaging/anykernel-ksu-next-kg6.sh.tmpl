@@ -1,0 +1,109 @@
+### AnyKernel3 Ramdisk Mod Script (Profile: ksu-next-kg6)
+## WARNING: KernelSU-Next dev kg6 artifact — NOT physically verified on device.
+## ColorOS 17.0.2.300 boot issue remains unfixed upstream.
+
+### AnyKernel setup
+properties() { '
+kernel.string=@KERNEL_STRING@
+do.devicecheck=0
+do.modules=0
+do.systemless=1
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=dodge
+device.name2=PJZ110
+device.name3=CPH2653
+device.name4=CPH2655
+device.name5=OP5D0DL1
+supported.versions=
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; } # end properties
+
+### AnyKernel install
+BLOCK=boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+SUSFS_AUTOLOAD=@SUSFS_AUTOLOAD@;
+
+. tools/ak3-core.sh;
+
+if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] || [ -f /sbin/recovery ] || [ -f /system/bin/recovery ]; then
+	abort "Recovery flashing is disabled! Please flash this zip in Android using Kernel Flasher.";
+fi;
+
+if [ -x "$AKHOME/tools/ak3_avb_footer" ] && [ -e "$BLOCK" ]; then
+	"$AKHOME/tools/ak3_avb_footer" extract "$BLOCK" "$AKHOME/orig_avb.props" 2>/dev/null || true;
+fi;
+
+split_boot;
+flash_boot;
+
+if [ -x "$AKHOME/tools/ak3_avb_footer" ] && [ -f "$AKHOME/boot-new.img" ] && [ -e "$BLOCK" ]; then
+	if "$AKHOME/tools/ak3_avb_footer" apply "$BLOCK" "$AKHOME/boot-new.img" "$AKHOME/orig_avb.props"; then
+		ui_print "Preserved AVB2 hash footer on $BLOCK!";
+	else
+		ui_print "Warning: failed to preserve AVB2 footer on $BLOCK";
+	fi;
+fi;
+
+### KernelSU-Next dev kg6 LKM init_boot auto-patch
+ui_print " ";
+ui_print "Patching active init_boot with pinned KernelSU-Next dev kg6 LKM...";
+chmod 755 "$AKHOME/tools/ksud" "$AKHOME/tools/magiskboot" 2>/dev/null;
+if PATH="$AKHOME/tools:$PATH" "$AKHOME/tools/ksud" boot-patch \
+	--module "$AKHOME/kernelsu.ko" \
+	--partition init_boot \
+	--kmi android17-6.18 \
+	--flash; then
+	ui_print "init_boot patched and flashed with KernelSU-Next dev kg6 LKM!";
+else
+	abort "Failed to patch init_boot with KernelSU-Next dev kg6 LKM! boot was flashed; please patch init_boot manually.";
+fi;
+
+### Optional SUSFS guard post-fs-data autoload (controlled by SUSFS_AUTOLOAD=0|1)
+if [ "$SUSFS_AUTOLOAD" = "1" ] && [ -d /data/adb ]; then
+	ui_print "Configuring SUSFS guard post-fs-data autoload...";
+	mkdir -p /data/adb/post-fs-data.d /data/adb/charon;
+	if [ -f "$AKHOME/susfs_guard" ]; then
+		cp "$AKHOME/susfs_guard" /data/adb/charon/susfs_guard;
+		chmod 644 /data/adb/charon/susfs_guard;
+	fi;
+	cat > /data/adb/post-fs-data.d/99-charon-susfs-guard.sh <<'EOF'
+#!/system/bin/sh
+GUARD=/data/adb/charon/susfs_guard
+if [ -f "$GUARD" ] && [ -x /data/adb/ksud ]; then
+	/data/adb/ksud susfs-guard --load "$GUARD" 2>/dev/null || insmod "$GUARD" 2>/dev/null || true
+fi
+EOF
+	chmod 755 /data/adb/post-fs-data.d/99-charon-susfs-guard.sh;
+	ui_print "SUSFS guard post-fs-data autoload enabled (unverified on device).";
+else
+	ui_print "SUSFS guard post-fs-data autoload disabled (SUSFS_AUTOLOAD=$SUSFS_AUTOLOAD).";
+fi;
+
+### Install bundled 6.18 Kernel Add-on Module (only when KernelSU / module dir exists)
+if [ -f "$AKHOME/k618_tuning.zip" ]; then
+	if [ -x /data/adb/ksud ]; then
+		ui_print " ";
+		ui_print "Installing bundled 6.18 Kernel Add-on Module...";
+		rm -rf /data/adb/modules/op16_hmbird_plugin 2>/dev/null;
+		if /data/adb/ksud module install "$AKHOME/k618_tuning.zip"; then
+			ui_print "6.18 Kernel Add-on Module installed via ksud!";
+		else
+			ui_print "Warning: ksud module install returned non-zero";
+		fi;
+	elif [ -d /data/adb/modules ]; then
+		ui_print " ";
+		ui_print "Extracting bundled 6.18 Kernel Add-on Module...";
+		MODID=$(unzip -p "$AKHOME/k618_tuning.zip" module.prop 2>/dev/null | sed -n "s/^id=//p" | tr -d "\r\n");
+		[ -n "$MODID" ] || MODID=k618_kernel_addon;
+		MODDIR="/data/adb/modules/$MODID";
+		rm -rf "$MODDIR" && mkdir -p "$MODDIR";
+		unzip -oq "$AKHOME/k618_tuning.zip" -x "META-INF/*" -d "$MODDIR";
+		chmod 644 "$MODDIR/module.prop" "$MODDIR/sepolicy.rule" 2>/dev/null;
+		chmod 755 "$MODDIR/service.sh" "$MODDIR/bin/"* 2>/dev/null;
+		ui_print "6.18 Kernel Add-on Module extracted to $MODDIR!";
+	fi;
+fi;

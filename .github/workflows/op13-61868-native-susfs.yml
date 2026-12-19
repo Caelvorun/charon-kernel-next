@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: JlANBA/op13_kernel_6.18
-          ref: 3fe9816abbb70bc0587caf9599dc23d81176d2ff
+          ref: dee6b61e7a64e409afb899fc9759ede78cf6ad86
           persist-credentials: false
 
       - name: Free disk space
@@ -177,11 +177,13 @@ jobs:
           PYCONFIG
           python3 - <<'PYMEMCOMP'
           from pathlib import Path
-          # JlANBA/op13_kernel_6.18@3fe9816 enables CONFIG_MEMCOMP=y (ZRAM=n, ZSMALLOC=y) via
-          # patches/memcomp/gki.conf and ships patches/memcomp/mods-drop.txt, but left mods-drop.txt
-          # unwired. Wire it into build_soc.sh, build_vendor.sh, and build_bootimg.sh so the 6.12
-          # SoC zram copy (legacy crypto_comp API) and mutually-exclusive OnePlus zram/hybridswap
-          # modules are skipped when CONFIG_MEMCOMP=y.
+          # JlANBA/op13_kernel_6.18@dee6b61e enables CONFIG_MEMCOMP=y (ZRAM=n, ZSMALLOC=y) via
+          # patches/memcomp/gki.conf and adds the native CONFIG_MEMCOMP=y zram/hybridswap drop guard
+          # in scripts/build_bootimg.sh (plus device/op13/mods-drop.txt), but scripts/build_soc.sh
+          # and scripts/build_vendor.sh still do not wire patches/memcomp/mods-drop.txt.
+          # Keep the build_soc.sh and build_vendor.sh wiring so the 6.12 SoC zram copy (legacy
+          # crypto_comp API) and mutually-exclusive OnePlus zram/hybridswap modules are skipped,
+          # while relying on build_bootimg.sh's native memcomp guard without duplicate DROP entries.
           p = Path("scripts/build_soc.sh")
           s = p.read_text()
           a = 'cat "$ROOT/out/soc-forced-opts.txt" >> "$S/gen/fragment.config"'
@@ -219,16 +221,9 @@ jobs:
           s = s.replace(a2, b2 + a2, 1)
           p.write_text(s)
 
-          p = Path("scripts/build_bootimg.sh")
-          s = p.read_text()
-          a3 = 'DROP="$DROP oplus_bsp_memleak_detect"'
-          assert s.count(a3) == 1, "build_bootimg.sh DROP anchor missing"
-          b3 = (
-              '\nif grep -qx "CONFIG_MEMCOMP=y" "$O/.config" && [ -f "$ROOT/patches/memcomp/mods-drop.txt" ]; then\n'
-              '\tDROP="$DROP $(grep -vE "^[[:space:]]*(#|$)" "$ROOT/patches/memcomp/mods-drop.txt" | tr "\\n" " ")"\n'
-              'fi'
-          )
-          p.write_text(s.replace(a3, a3 + b3, 1))
+          bootimg_s = Path("scripts/build_bootimg.sh").read_text()
+          assert "oplus_bsp_hybridswap_zram oplus_bsp_zram_opt oplus_bsp_fg_protect oplus_exit_mm_optimize" in bootimg_s, \
+              "build_bootimg.sh native memcomp zram guard missing"
           PYMEMCOMP
 
       - name: Restore ccache

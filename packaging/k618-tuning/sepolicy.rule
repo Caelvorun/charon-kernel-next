@@ -1,0 +1,22 @@
+allow bpfloader default_android_service service_manager { add find }
+allow bpfloader proc file { read write open getattr }
+allow bpfloader proc dir { search read open getattr }
+allow bpfloader servicemanager binder { call transfer }
+allow servicemanager bpfloader binder { call transfer }
+allow servicemanager bpfloader dir { search }
+allow servicemanager bpfloader file { read open }
+allow servicemanager bpfloader process { getattr }
+allow bpfloader vendor_hal_perf2_service service_manager { find }
+allow bpfloader vendor_hal_perf_default binder { call transfer }
+allow vendor_hal_perf_default bpfloader binder { call transfer }
+allow system_server bpfloader binder { call transfer }
+allow bpfloader system_server binder { call transfer }
+allow hal_gameopt_oplus_aidl default_android_service service_manager { find }
+allow hal_gameopt_oplus_aidl bpfloader binder { call transfer }
+allow bpfloader hal_gameopt_oplus_aidl binder { call transfer }
+allow hal_gameopt_oplus_aidl proc file { read write open getattr }
+allow hal_gameopt_oplus_aidl proc dir { search read open getattr }
+allow hal_gameopt_oplus_aidl oplus_hmbird_proc file { read write open getattr }
+allow hal_gameopt_oplus_aidl oplus_hmbird_proc dir { search read open getattr }
+allow bpfloader oplus_hmbird_proc file { read write open getattr }
+allow bpfloader oplus_hmbird_proc dir { search read open getattr }

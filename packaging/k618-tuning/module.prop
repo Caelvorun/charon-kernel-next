@@ -1,0 +1,6 @@
+id=k618_kernel_tuning
+name=6.18内核附加模块
+version=v2.0
+versionCode=200
+author=Shaosu
+description=为6.18提供基础配置和优化。鸣谢：palazik、walunt236、nakixii。

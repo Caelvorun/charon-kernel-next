@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config name="hmbird_multimedia">
+    <filter-conf>
+        <version>20261029</version>
+        <filter-name>sys_hummingbird_multimedia_config</filter-name>
+        <loglevel>3</loglevel>
+        <delaytime>3000</delaytime>
+    </filter-conf>
+
+    <!-- 微信视频大窗 -->
+    <scene id="20" description="wechat video" delay="3000" overlay_window="com.android.systemui">
+        <fullwindow description="big window status">
+            <packagename value="com.tencent.mm">
+                <activity value="com.tencent.mm.plugin.voip.ui.VideoActivity" voip="on" camera="on" screen="on"/>
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1" game="0">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="550000" prime_max="2450000" titanium_min="0" titanium_max="0"
+                    mtl_c0="1;21:85;50:90;100:95" mtl_c1="1;20:86;50:91;100:96" mtl_c2="1;20:86;50:91;100:96"/>
+                <hmbird state="true" fps="120" resv="0xA0" excs="0x40" phr="65,90,100" freq_policy="0 0 0" heavy_boost="6 300 140"
+                    prefer_cpu="`pidof com.tencent.mm` 0x20" prefer_preempt="`pidof com.tencent.mm` 1" prefer_pri="`pidof com.tencent.mm` 2"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 4K60HZ影像场景 -->
+    <scene id="50" description="video_4k60" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;90:95:10" mtl_c1="2;90:95:10" mtl_c2="2;90:95:10"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1200,1200,800" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 35000000 50000000 55000000 80000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 4K120HZ影像场景 -->
+    <scene id="51" description="video_4k120" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;90:95:10" mtl_c1="2;90:95:10" mtl_c2="2;90:95:10"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="921600"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="50,50,100" freq_policy="1 1 0" coefficient="1024,1024,1024" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="400000000 30000000 45000000 70000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 无影抓拍影像场景 -->
+    <scene id="52" description="burstcapture" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;80:85:10" mtl_c1="2;90:95:10"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="1862400" soft_freq_min_c2="691200"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="50,100" freq_policy="1,0" coefficient="1024,1024" busy_pct="100" feature="0"
+                    camBoostEnable="false" camBoostThr=""/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 8K30HZ影像场景 -->
+    <scene id="53" description="video_8k30" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;90:95:10" mtl_c1="2;90:95:10"
+                    soft_freq_min_c0="883200" soft_freq_min_c1="883200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="false" fps="60" resv="0xc0" excs="0x0" phr="50,100" freq_policy="1,0" coefficient="1024,1024" busy_pct="100" feature="0"
+                    highres_tick_enable="1" camBoostEnable="false" camBoostThr="20000000 30000000 40000000 65000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 1080p30影像场景 -->
+    <scene id="54" description="video_1080p30" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;80:90:10" mtl_c1="2;80:90:10" mtl_c2="2;91:96:15"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="30" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1400,1400,880" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 55000000 80000000 90000000 120000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 1080p60影像场景 -->
+    <scene id="55" description="video_1080p60" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;90:95:10" mtl_c1="2;90:95:10" mtl_c2="2;90:95:10"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1200,1200,800" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 35000000 50000000 55000000 80000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 变焦场景 -->
+    <scene id="56" description="zoom" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;97:99:20" mtl_c1="2;97:99:20" mtl_c2="2;97:99:20"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="691200"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1200,1200,800" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 35000000 50000000 55000000 80000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 前置1080p60影像场景 -->
+    <scene id="57" description="video_front_1080p60" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;75:80:10" mtl_c1="2;80:85:10" mtl_c2="2;91:96:15"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="2419200" soft_freq_max_c1="2764800" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1200,1200,800" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 30000000 40000000 45000000 60000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 前置4K60HZ影像场景 -->
+    <scene id="58" description="video_front_4k60" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;75:80:10" mtl_c1="2;80:85:10" mtl_c2="2;91:96:15"
+                    soft_freq_min_c0="691200" soft_freq_min_c1="691200" soft_freq_min_c2="480000"
+                    soft_freq_max_c0="2419200" soft_freq_max_c1="2764800" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="40,40,100" freq_policy="1 1 0" coefficient="1200,1200,800" busy_pct="98" feature="0"
+                    highres_tick_enable="1" camBoostEnable="true" camBoostThr="20000000 30000000 40000000 45000000 60000000"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+    <!-- 拍照后处理CLICK_THUMBNAIL → photo_process影像场景 -->
+    <scene id="94" description="photo_process" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;60:80:10" mtl_c1="2;70:85:10" mtl_c2="2;80:90:10"
+                    soft_freq_min_c0="1497600" soft_freq_min_c1="1497600" soft_freq_min_c2="1728000"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="1,1,100" freq_policy="0 0 0" coefficient="1024,1024,1024"
+                    camBoostEnable="false" camBoostThr="30000000" uxPagePool="uxmem_opt_scx_enable 1"/>
+            </sched>
+        </baseconfig>
+    </scene>
+
+	<scene id="100" description="pre_open" delay="0">
+        <fullwindow description="full window status">
+            <packagename value="com.oplus.camera">
+            </packagename>
+        </fullwindow>
+        <baseconfig>
+            <sched param_fps="0" bpf="1">
+                <cpu silver_min="" silver_max="" gold_min="" gold_max=""
+                    prime_min="" prime_max="" titanium_min="" titanium_max=""
+                    mtl_c0="2;60:80:10" mtl_c1="2;70:85:10" mtl_c2="2;80:90:10"
+                    soft_freq_min_c0="3110400" soft_freq_min_c1="3110400" soft_freq_min_c2="3110400"
+                    soft_freq_max_c0="" soft_freq_max_c1="" soft_freq_max_c2=""
+                    apply_freq_im_c0="" apply_freq_im_c1="" apply_freq_im_c2=""/>
+                <hmbird state="true" fps="60" resv="0xc0" excs="0x0" phr="1,1,100" freq_policy="0 0 0" coefficient="1024,1024,1024"
+                    camBoostEnable="false" camBoostThr="30000000" uxPagePool="uxmem_opt_scx_enable 1" kswapd0Boost="0 0"/>
+            </sched>
+        </baseconfig>
+    </scene>
+</config>

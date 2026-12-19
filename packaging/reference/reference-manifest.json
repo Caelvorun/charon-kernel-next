@@ -1,0 +1,75 @@
+{
+  "package": "AnyKernel3-OP13-6.18.68-r3-Personal-KSU-LKM",
+  "package_sha256": "cb1f8c235c19c23194b1265c56051797dd0a36802656efddeacd4adb49f46d44",
+  "kernel_release": "6.18.68-android17-0-gc22205f6c5bc-ab20261209-4k",
+  "files": {
+    "Image": {
+      "size": 71264768,
+      "sha256": "92ddaad6f18b251c2c9129d9e8a95a5baebf7fd4fe199dbdc690f71e62836db8"
+    },
+    "LICENSE": {
+      "size": 11630,
+      "sha256": "df6f65da47d459fdf2a2ef0eadb34f37d838befc91352b64a84f35507bea95cd"
+    },
+    "META-INF/com/google/android/update-binary": {
+      "size": 19724,
+      "sha256": "cf3ebe7183d5e3f25e9215cde7ef9dd956e836232a70f2a671891ab4889c7e7d"
+    },
+    "META-INF/com/google/android/updater-script": {
+      "size": 115,
+      "sha256": "32973f7f95a7ca60e4be7b740f05d5faa394c7a9cddea23fd3cf636cabb43711"
+    },
+    "anykernel.sh": {
+      "size": 3574,
+      "sha256": "5be1db83f956caac8afb231e7b9cbcec2592881e6ba7802e284558e7743b338e"
+    },
+    "k618_tuning.zip": {
+      "size": 1239577,
+      "sha256": "5f4abd35a6b69b41fafa3e67373328290fc6fe8e27e8755f9e745fafb28caad7"
+    },
+    "kernelsu.ko": {
+      "size": 355432,
+      "sha256": "9371824a458db6777975f72ab21dbd3f0dff2b4f2275ce2d2cb7bb738cd67d6f"
+    },
+    "tools/ak3-core.sh": {
+      "size": 35276,
+      "sha256": "0544478d92865e2f16aab00676de475af8bbbb0abecea738716f4aea3f484c9b"
+    },
+    "tools/ak3_avb_footer": {
+      "size": 5856,
+      "sha256": "c819a2cbbcd1d16a101911ff6a391f2c11091a5b72dd7436007bd76d14b3f668"
+    },
+    "tools/busybox": {
+      "size": 1399484,
+      "sha256": "66436dc1e97d22886ed2d35bd69a9cb82bb0fdba4e4267c5184cee1d39a2f5f4"
+    },
+    "tools/fec": {
+      "size": 112836,
+      "sha256": "93e567ffbdfb5be127bfaa87c803d1d3189cc0a88a3c50034927ca00fec663a8"
+    },
+    "tools/httools_static": {
+      "size": 497540,
+      "sha256": "14452e76ac06ea982a8ec597eeca96c91fe20fce12a784de547cd763d508b33f"
+    },
+    "tools/ksud": {
+      "size": 5375536,
+      "sha256": "175b5ed8221ea511074257bdbb40f2649d6b7425bba505d04b7fb37805b59314"
+    },
+    "tools/lptools_static": {
+      "size": 430756,
+      "sha256": "28f288a0312fecbab4422d3d425d9c973591f92400036a19d9536f7f22299d67"
+    },
+    "tools/magiskboot": {
+      "size": 878652,
+      "sha256": "9c07b15a7a0cfee8413b4f1f068227938d30cffb6774dac7b8eba0013c58df70"
+    },
+    "tools/magiskpolicy": {
+      "size": 257624,
+      "sha256": "73de46f10871c3846cb0112a444bbbfae8e259ed86263729fa224fd7d78931ed"
+    },
+    "tools/snapshotupdater_static": {
+      "size": 1718412,
+      "sha256": "80114a51ed79f4f96d0fc6d6e002496c7c11b7e4308293a0c618392cb0e6168c"
+    }
+  }
+}

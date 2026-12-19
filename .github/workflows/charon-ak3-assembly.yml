@@ -1,0 +1,56 @@
+name: Charon AK3 assembly (offline structure check)
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "tools/ak3_assembly.py"
+      - "tools/test_ak3_assembly.py"
+      - ".github/workflows/charon-ak3-assembly.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          ref: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          path: ak3-upstream
+          persist-credentials: false
+      - name: Unit test + offline assembly with placeholder components
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p test_ak3_assembly.py -v
+          mkdir -p /tmp/components dist
+          for n in Image kernelsu.ko ksud ak3_avb_footer libhmbirdm.so k618_tuner; do
+            printf 'placeholder-%s' "$n" > "/tmp/components/$n"
+          done
+          python3 tools/ak3_assembly.py \
+            --image /tmp/components/Image \
+            --kernelsu-ko /tmp/components/kernelsu.ko \
+            --ksud /tmp/components/ksud \
+            --avb-footer /tmp/components/ak3_avb_footer \
+            --libhmbirdm /tmp/components/libhmbirdm.so \
+            --tuner /tmp/components/k618_tuner \
+            --ak3 ak3-upstream \
+            --kernel-string "offline-structure-check (not flashable)" \
+            --output dist/ak3-assembly-structure-check.zip \
+            | tee dist/assembly-report.json
+          python3 - <<'PY'
+          import json, zipfile
+          ref = json.load(open("packaging/reference/reference-manifest.json"))
+          with zipfile.ZipFile("dist/ak3-assembly-structure-check.zip") as z:
+              assert set(z.namelist()) == set(ref["files"]), z.namelist()
+          print("structure matches reference file list")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ak3-assembly-structure-check
+          path: dist/
+          retention-days: 14

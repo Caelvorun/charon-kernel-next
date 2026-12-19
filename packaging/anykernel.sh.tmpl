@@ -1,0 +1,96 @@
+### AnyKernel3 Ramdisk Mod Script
+## osm0sis @ xda-developers
+
+### AnyKernel setup
+# global properties
+properties() { '
+kernel.string=@KERNEL_STRING@
+do.devicecheck=0
+do.modules=0
+do.systemless=1
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=dodge
+device.name2=PJZ110
+device.name3=CPH2653
+device.name4=CPH2655
+device.name5=OP5D0DL1
+supported.versions=
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; } # end properties
+
+### AnyKernel install
+## boot shell variables
+BLOCK=boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+# import functions/variables and setup patching - see for reference (DO NOT REMOVE)
+. tools/ak3-core.sh;
+
+# Block flashing in Recovery (must be flashed in Android via Kernel Flasher)
+if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] || [ -f /sbin/recovery ] || [ -f /system/bin/recovery ]; then
+	abort "Recovery flashing is disabled! Please flash this zip in Android using Kernel Flasher.";
+fi;
+
+# Preserve stock boot AVB2 properties (os_version / security_patch / fingerprint) across OTA updates
+if [ -x "$AKHOME/tools/ak3_avb_footer" ] && [ -e "$BLOCK" ]; then
+	"$AKHOME/tools/ak3_avb_footer" extract "$BLOCK" "$AKHOME/orig_avb.props" 2>/dev/null || true;
+fi;
+
+# boot install (GKI boot partition has no ramdisk; kernel Image carries zstd driver layer + cmdline)
+split_boot;
+flash_boot;
+
+# Rebuild valid AVB2 hash footer with original ROM's os_version / security_patch / fingerprint
+if [ -x "$AKHOME/tools/ak3_avb_footer" ] && [ -f "$AKHOME/boot-new.img" ] && [ -e "$BLOCK" ]; then
+	if "$AKHOME/tools/ak3_avb_footer" apply "$BLOCK" "$AKHOME/boot-new.img" "$AKHOME/orig_avb.props"; then
+		ui_print "Preserved AVB2 hash footer on $BLOCK!";
+	else
+		ui_print "Warning: failed to preserve AVB2 footer on $BLOCK";
+	fi;
+fi;
+## end boot install
+
+### Official KernelSU LKM init_boot auto-patch
+ui_print " ";
+ui_print "Patching active init_boot with matched official KernelSU LKM...";
+chmod 755 "$AKHOME/tools/ksud" "$AKHOME/tools/magiskboot" 2>/dev/null;
+if PATH="$AKHOME/tools:$PATH" "$AKHOME/tools/ksud" boot-patch \
+	--module "$AKHOME/kernelsu.ko" \
+	--partition init_boot \
+	--kmi android17-6.18 \
+	--flash; then
+	ui_print "init_boot patched and flashed with official KernelSU LKM!";
+else
+	abort "Failed to patch init_boot with KernelSU LKM! boot was flashed; please patch init_boot manually.";
+fi;
+
+
+### Install bundled 6.18 Kernel Add-on Module (only when KernelSU / module dir exists)
+if [ -f "$AKHOME/k618_tuning.zip" ]; then
+	if [ -x /data/adb/ksud ]; then
+		ui_print " ";
+		ui_print "Installing bundled 6.18 Kernel Add-on Module...";
+		rm -rf /data/adb/modules/op16_hmbird_plugin 2>/dev/null;
+		if /data/adb/ksud module install "$AKHOME/k618_tuning.zip"; then
+			ui_print "6.18 Kernel Add-on Module installed via ksud!";
+		else
+			ui_print "Warning: ksud module install returned non-zero";
+		fi;
+	elif [ -d /data/adb/modules ]; then
+		ui_print " ";
+		ui_print "Extracting bundled 6.18 Kernel Add-on Module...";
+		MODID=$(unzip -p "$AKHOME/k618_tuning.zip" module.prop 2>/dev/null | sed -n "s/^id=//p" | tr -d "\r\n");
+		[ -n "$MODID" ] || MODID=k618_kernel_addon;
+		MODDIR="/data/adb/modules/$MODID";
+		rm -rf "$MODDIR" && mkdir -p "$MODDIR";
+		unzip -oq "$AKHOME/k618_tuning.zip" -x "META-INF/*" -d "$MODDIR";
+		chmod 644 "$MODDIR/module.prop" "$MODDIR/sepolicy.rule" 2>/dev/null;
+		chmod 755 "$MODDIR/service.sh" "$MODDIR/bin/"* 2>/dev/null;
+		ui_print "6.18 Kernel Add-on Module extracted to $MODDIR!";
+	fi;
+fi;
+

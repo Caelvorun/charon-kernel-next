@@ -1,0 +1,19 @@
+diff --git a/scripts/build_vendor.sh b/scripts/build_vendor.sh
+index 67ca856..a05494e 100755
+--- a/scripts/build_vendor.sh
++++ b/scripts/build_vendor.sh
+@@ -633,6 +633,14 @@ for round in 1 2; do
+ 	[ "$again" -eq 1 ] || break
+ done
+ 
++# HMBird II's oplus_bsp_sched_ext (scripts/build_walt.sh hmbird), after second-chance rounds
++if [ "${OP13_HMBIRD:-1}" != 0 ] && [ -f "$ROOT/out/waltmods/sched-walt.ko" ] && [ -d "$ROOT/src/hmbird/vendor_ext/oplus_bsp_sched_ext" ]; then
++	set +e
++	bash "$ROOT/scripts/build_walt.sh" hmbird > "$LOG/hmbird.txt" 2>&1
++	set -e
++	grep -E '^build_walt: |: (fatal )?error: |^ERROR: modpost' "$LOG/hmbird.txt" | tee -a "$LOG/summary.txt" || true
++fi
++
+ n=$(still_wanted "$LOG/failed.txt")
+ # the scheduler group's members held out of pass 2 and still not built
+ for m in $(cat "$W/sg-held.txt"); do

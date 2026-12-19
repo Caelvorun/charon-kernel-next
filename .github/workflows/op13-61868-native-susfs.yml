@@ -133,19 +133,13 @@ jobs:
           s=p.read_text()
           a='bash "$ROOT/tools/prep_common.sh"'
           assert s.count(a)==1
-          p.write_text(s.replace(a,a+'
-          mkdir -p "$ROOT/out"
-          bash "$ROOT/tools/charon_susfs.sh" 2>&1 | tee "$ROOT/out/susfs-preflight.log"
-          test "${PIPESTATUS[0]}" = 0'))
+          p.write_text(s.replace(a,a+'\nmkdir -p "$ROOT/out"\nbash "$ROOT/tools/charon_susfs.sh" 2>&1 | tee "$ROOT/out/susfs-preflight.log"\ntest "${PIPESTATUS[0]}" = 0'))
           p=Path("tools/config_gki.sh")
           s=p.read_text()
           a='$M olddefconfig >> "$O/../gki-config.log" 2>&1'
           assert s.count(a)==1
           b='$C/scripts/config --file "$O/.config" -e KSU -e KSU_SUSFS -d KSU_SUSFS_PRIORITY_UID_FILTER -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS'
-          p.write_text(s.replace(a,b+'
-          '+a+'
-          grep -qx "CONFIG_KSU=y" "$O/.config"
-          grep -qx "CONFIG_KSU_SUSFS=y" "$O/.config"'))
+          p.write_text(s.replace(a,b+'\n'+a+'\ngrep -qx "CONFIG_KSU=y" "$O/.config"\ngrep -qx "CONFIG_KSU_SUSFS=y" "$O/.config"'))
           PYCONFIG
 
       - name: Restore ccache

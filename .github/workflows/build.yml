@@ -59,6 +59,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Apply staged upstream fixes (charger, mm_osvelte, qcacld)
+        run: |
+          set -euo pipefail
+          for p in \
+            patches/upstream-test95/a8859c89-charger-adsp-usb-type.patch \
+            patches/upstream-walunt236/209073ea-mm-osvelte-rust-ashmem.patch \
+            patches/upstream-walunt236/3d621493-qcacld-op13-618.patch; do
+            if git apply --reverse --check "$p" 2>/dev/null; then
+              echo "already applied: $p"
+            else
+              git apply --check "$p"
+              git apply "$p"
+              echo "applied: $p"
+            fi
+          done
+          for opt in '-d CFI' '-d CFI_CLANG' '-d SHADOW_CALL_STACK' '-d HARDENED_USERCOPY'; do
+            if grep -qF -- "$opt" tools/config_gki.sh; then
+              echo "::error::security hardening disabled in tools/config_gki.sh: $opt"
+              exit 1
+            fi
+          done
+
       - name: Host preflight
         run: python3 preflight/runner.py --report out/preflight/host.json environment --path . --min-gib 8 --require git curl python3 make
       - name: Free disk space

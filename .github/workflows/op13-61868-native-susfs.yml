@@ -175,6 +175,61 @@ jobs:
           b='$C/scripts/config --file "$O/.config" -e KSU -e KSU_SUSFS -d KSU_SUSFS_PRIORITY_UID_FILTER -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS'
           p.write_text(s.replace(a,b+'\n'+a+'\ngrep -qx "CONFIG_KSU=y" "$O/.config"\ngrep -qx "CONFIG_KSU_SUSFS=y" "$O/.config"'))
           PYCONFIG
+          python3 - <<'PYMEMCOMP'
+          from pathlib import Path
+          # JlANBA/op13_kernel_6.18@3fe9816 enables CONFIG_MEMCOMP=y (ZRAM=n, ZSMALLOC=y) via
+          # patches/memcomp/gki.conf and ships patches/memcomp/mods-drop.txt, but left mods-drop.txt
+          # unwired. Wire it into build_soc.sh, build_vendor.sh, and build_bootimg.sh so the 6.12
+          # SoC zram copy (legacy crypto_comp API) and mutually-exclusive OnePlus zram/hybridswap
+          # modules are skipped when CONFIG_MEMCOMP=y.
+          p = Path("scripts/build_soc.sh")
+          s = p.read_text()
+          a = 'cat "$ROOT/out/soc-forced-opts.txt" >> "$S/gen/fragment.config"'
+          assert s.count(a) == 1, "build_soc.sh anchor missing"
+          b = (
+              'if grep -qx "CONFIG_MEMCOMP=y" "$O/.config"; then\n'
+              '\tsed -i -E "/^CONFIG_(ZRAM|ZSMALLOC)=/d" "$ROOT/out/soc-forced-opts.txt"\n'
+              '\techo "# CONFIG_ZRAM is not set" >> "$S/gen/fragment.config"\n'
+              'fi\n'
+          )
+          p.write_text(s.replace(a, b + a, 1))
+
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a1 = '\nSYMS="$S/Module.symvers'
+          assert s.count(a1) == 1, "build_vendor.sh SYMS anchor missing"
+          b1 = (
+              '\nMEMCOMP_DROP=\n'
+              'if grep -qx "CONFIG_MEMCOMP=y" "$O/.config" && [ -f "$ROOT/patches/memcomp/mods-drop.txt" ]; then\n'
+              '\tMEMCOMP_DROP=$(grep -vE "^[[:space:]]*(#|$)" "$ROOT/patches/memcomp/mods-drop.txt" | tr "\\n" " ")\n'
+              '\tfor d in $MEMCOMP_DROP; do\n'
+              '\t\t: > "$HAVE/$d.ko"\n'
+              '\t\techo "build_vendor: memcomp skips $d.ko (patches/memcomp/mods-drop.txt)"\n'
+              '\tdone\n'
+              'fi'
+          )
+          s = s.replace(a1, b1 + a1, 1)
+          a2 = "# the scheduler group's members held out of pass 2 and still not built\n"
+          assert s.count(a2) == 1, "build_vendor.sh sg-held anchor missing"
+          b2 = (
+              'for d in $MEMCOMP_DROP; do\n'
+              '\tsed -i "/^$d$/d" "$W/sg-held.txt"\n'
+              'done\n'
+          )
+          s = s.replace(a2, b2 + a2, 1)
+          p.write_text(s)
+
+          p = Path("scripts/build_bootimg.sh")
+          s = p.read_text()
+          a3 = 'DROP="$DROP oplus_bsp_memleak_detect"'
+          assert s.count(a3) == 1, "build_bootimg.sh DROP anchor missing"
+          b3 = (
+              '\nif grep -qx "CONFIG_MEMCOMP=y" "$O/.config" && [ -f "$ROOT/patches/memcomp/mods-drop.txt" ]; then\n'
+              '\tDROP="$DROP $(grep -vE "^[[:space:]]*(#|$)" "$ROOT/patches/memcomp/mods-drop.txt" | tr "\\n" " ")"\n'
+              'fi'
+          )
+          p.write_text(s.replace(a3, a3 + b3, 1))
+          PYMEMCOMP
 
       - name: Restore ccache
         uses: actions/cache/restore@v4
@@ -245,6 +300,10 @@ jobs:
           grep -qx CONFIG_KSU_SUSFS=y out/gki/.config
           grep -qx CONFIG_NOMOUNT=y out/gki/.config
           grep -qx CONFIG_SCHED_CLASS_EXT=y out/gki/.config
+          grep -qx CONFIG_MEMCOMP=y out/gki/.config
+          grep -qx CONFIG_CFI_CLANG=y out/gki/.config
+          grep -qx CONFIG_SHADOW_CALL_STACK=y out/gki/.config
+          grep -qx CONFIG_HARDENED_USERCOPY=y out/gki/.config
           test -s out/boot/boot-full.img
 
       - name: Collect

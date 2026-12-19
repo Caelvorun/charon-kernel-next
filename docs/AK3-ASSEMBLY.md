@@ -2,10 +2,12 @@
 
 Reference standard: `AnyKernel3-OP13-6.18.68-r3-Personal-KSU-LKM`
 (package sha256 `cb1f8c23…d44`, dissected 2026-12-19, static analysis
-only — no bundled binary was executed). This is a closed-source blended
-package (Fas/HMBird components); public upstreams do not merge those
-parts, so the package is reproduced by assembling components, not by
-syncing one upstream. Per-file hashes: `packaging/reference/reference-manifest.json`.
+only — no bundled binary was executed). This is a blended package:
+most components are open-source and directly referenceable upstream
+(including the HMBird II kernel side, see mapping below); only the
+ColorOS userspace plugin `libhmbirdm.so` (and two small custom tools)
+are closed binaries. The package is reproduced by assembling
+components, not by syncing one upstream. Per-file hashes: `packaging/reference/reference-manifest.json`.
 **Not physically validated. Do not call any assembled zip flashable
 until the checklist below passes on device.**
 
@@ -25,7 +27,8 @@ until the checklist below passes on device.**
 
 - `system/system_ext/lib64/libhmbirdm.so` (3,579,344): Oplus HMBird
   (hummingbird) AIDL service plugin (`IOplusHmbirdService`,
-  `hmbird_plugin_main`) — the closed Fas-adjacent scheduling component.
+  `hmbird_plugin_main`) — the closed ColorOS userspace scheduling plugin (the only closed
+  HMBird component; kernel side is open source, see mapping).
 - `sys_hummingbird_scene_config.xml` (13,993, two copies): scene table
   (per-app CPU/HMBird policy, config version 20261029).
 - `bin/k618_tuner` (5,424, static, stripped): tuning daemon started by
@@ -47,7 +50,8 @@ until the checklist below passes on device.**
 | `Image` | charon-kernel-next / kernel-build-sun build | Source-buildable; reference binary itself is a specific blended build (NoMount+tmpfs xattr+Gamepad FF), exact byte reproduction not expected |
 | `kernelsu.ko` + `tools/ksud` | tiann/KernelSU official LKM (reference: 3.3.1-78; latest release v3.3.2 at dissection) | Official release / build; vermagic must match Image |
 | `tools/ak3_avb_footer` | Unknown/custom (avbtool-derived) | Binary-only introduction, hash-pinned in manifest |
-| `libhmbirdm.so` | Oplus HMBird closed plugin (Fas ecosystem: shadow3aaa/fas-rs is the open frame-aware scheduler; this .so is the vendor HAL side) | Binary-only introduction, hash-pinned |
+| HMBird II kernel side (`oplus_bsp_sched_ext` driver, GKI 6.18 patches, WALT/oplus fixes, config fragment) | JlANBA/op13_hmbird_II_6.18 (open source, Shaosu port); precedent: palazik/op13_kernel_6.18 `scripts/fetch.sh` references it as `src/hmbird` branch:main, built via `scripts/build_walt.sh` hmbird mode | Direct upstream reference, source-buildable |
+| `libhmbirdm.so` | ColorOS userspace HMBird plugin — the only closed HMBird component, not distributed with the kernel | Binary-only introduction, hash-pinned |
 | `bin/k618_tuner` | Unknown/custom | Binary-only introduction, hash-pinned |
 
 Closed binaries are **never committed** to this public repo; assembly
@@ -89,3 +93,11 @@ flashable**.
       module.prop shows Running status
 - [ ] AOD/display, third-party-cable 100W charging, Wi-Fi/memory stability
 - [ ] Rollback to stock boot/init_boot verified
+
+## HMBird notes
+
+- shadow3aaa/fas-rs is an independent open-source frame-aware
+  scheduler; it is unrelated to HMBird and not part of this package.
+- walunt236/oppo_oplus_realme_sm8750 `scripts/features/hmbird.sh`
+  covers HMBIRD memory/IO patches for the 6.6 tree (wild_patches
+  origin); reference only for this 6.18 assembly.

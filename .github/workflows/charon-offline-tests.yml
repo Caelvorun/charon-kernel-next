@@ -1,0 +1,27 @@
+name: Charon offline tests
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run preflight offline tests and static validation
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s preflight -v
+          python3 preflight/runner.py --report /tmp/charon-static.json static --root .
+      - name: Run tools offline tests (including AK3 install/rollback simulation)
+        run: |
+          set -euo pipefail
+          bash -n tools/charon_ak3_install.sh
+          python3 -m unittest discover -s tools -p 'test_*.py' -v

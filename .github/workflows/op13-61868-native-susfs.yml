@@ -225,6 +225,34 @@ jobs:
           assert "oplus_bsp_hybridswap_zram oplus_bsp_zram_opt oplus_bsp_fg_protect oplus_exit_mm_optimize" in bootimg_s, \
               "build_bootimg.sh native memcomp zram guard missing"
           PYMEMCOMP
+          python3 - <<'PYGSIFIX'
+          from pathlib import Path
+          # Cherry-pick palazik/op13_kernel_6.18@be02c189 (also walunt236 ce4522d / JlANBA 6d4a8473):
+          # IPA GSI channel start timeout called GSI_ASSERT() (BUG()) with gsi_ctx->mlock held;
+          # release the lock and return -GSI_STATUS_ERROR instead, and verify via build_vendor.sh FIXES.
+          p = Path("scripts/oplus_fix.py")
+          s = p.read_text()
+          a = '    ("oplus_adsp_voocphy.c", "#include <../charger_ic/oplus_hal_sm8450.h>", \'#include "../charger_ic/oplus_hal_sm8450.h"\'),\n'
+          assert s.count(a) == 1, "oplus_fix.py GSI anchor missing"
+          b = (
+              r'    # IPA (GSI): return -GSI_STATUS_ERROR instead of BUG() on start timeout (palazik be02c189)' '\n'
+              r'    ("gsi/gsi.c",' '\n'
+              r'     "\t\tgsi_dump_ch_info(chan_hdl);\n\t\tGSI_ASSERT();\n\t}\n\n\tGSIDBG(\"GSI Channel=%lu Start success\\n\", chan_hdl);\n",' '\n'
+              r'     "\t\tgsi_dump_ch_info(chan_hdl);\n"' '\n'
+              r'     "\t\tmutex_unlock(&gsi_ctx->mlock);\t/* op13: an error, not BUG() (scripts/oplus_fix.py) */\n"' '\n'
+              r'     "\t\treturn -GSI_STATUS_ERROR;\n\t}\n\n\tGSIDBG(\"GSI Channel=%lu Start success\\n\", chan_hdl);\n"),' '\n'
+          )
+          new_s = s.replace(a, b + a, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a = 'vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h|avoid mutex_lock(NULL) on 6.7+\n'
+          assert s.count(a) == 1, "build_vendor.sh FIXES anchor missing"
+          b = 'vendor/qcom/opensource/dataipa/drivers/platform/msm/gsi/gsi.c|an error, not BUG() (scripts/oplus_fix.py)\n'
+          p.write_text(s.replace(a, a + b, 1))
+          PYGSIFIX
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

@@ -356,6 +356,81 @@ jobs:
           )
           p.write_text(s.replace(a, a + b, 1))
           PYPALAZIKFIX
+          python3 - <<'PYJLANBAFIX'
+          from pathlib import Path
+          # Cherry-pick small, isolated, verified fixes from JlANBA dee6b61e..d1007abe39:
+          # 1) Oplus vendor/fingerprint MODULE_SOFTDEP("pre:foo") missing space (JlANBA 06d1a5c9fc)
+          # 2) qcom-hv-haptics.c OPLUS dev_dbg->dev_err debug leftover & smcinvoke.c spam (JlANBA 9dcbdbbf7e)
+          p = Path("scripts/oplus_fix.py")
+          s = p.read_text()
+          a1 = (
+              'SWEEPS = [\n'
+              '    (re.compile(r\'\\bproc_mkdir\\(\\s*("oplus_mem"|"task_info"|SCHED_INFO_DIR|TASK_CPUSTATS_FILE|RUNTIME_DIR)\\s*,\\s*NULL\\s*\\)\'),\n'
+              '     r"op13_proc_mkdir_shared(\\1)"),\n'
+              ']\n'
+          )
+          assert s.count(a1) == 1, "oplus_fix.py SWEEPS anchor missing"
+          b1 = (
+              'SWEEPS = [\n'
+              '    (re.compile(r\'\\bproc_mkdir\\(\\s*("oplus_mem"|"task_info"|SCHED_INFO_DIR|TASK_CPUSTATS_FILE|RUNTIME_DIR)\\s*,\\s*NULL\\s*\\)\'),\n'
+              '     r"op13_proc_mkdir_shared(\\1)"),\n'
+              '    # Oplus vendor/fingerprint modules write MODULE_SOFTDEP("pre:foo") without space after "pre:" (JlANBA 06d1a5c9fc)\n'
+              '    (re.compile(r\'MODULE_SOFTDEP\\("pre:([^\\s"])\'),\n'
+              '     r\'MODULE_SOFTDEP("pre: \\1\'),\n'
+              ']\n'
+          )
+          s = s.replace(a1, b1, 1)
+          a2 = '            if "proc_mkdir" not in text:\n'
+          assert s.count(a2) == 1, "oplus_fix.py sweep guard anchor missing"
+          s = s.replace(a2, '            if "proc_mkdir" not in text and "MODULE_SOFTDEP" not in text:\n', 1)
+          compile(s, str(p), "exec")
+          p.write_text(s)
+
+          p = Path("scripts/soc_fix.py")
+          s = p.read_text()
+          a = (
+              r'    ("drivers/remoteproc/qcom_q6v5_pas.c",' '\n'
+              r'     "\tfor (offset = 0; offset < adsp->region_assign_count; ++offset) {\n"' '\n'
+          )
+          assert s.count(a) == 1, "soc_fix.py haptics anchor missing"
+          b = (
+              r'    # Trim OPLUS debug leftover in qcom-hv-haptics that promoted dev_dbg() to dev_err() (JlANBA 9dcbdbbf7e)' '\n'
+              r'    ("drivers/input/misc/qcom-hv-haptics.c",' '\n'
+              r'     "#ifdef OPLUS_FEATURE_CHG_BASIC\n"' '\n'
+              r'     "#undef dev_dbg\n"' '\n'
+              r'     "#define dev_dbg dev_err\n"' '\n'
+              r'     "#endif",' '\n'
+              r'     "#if 0 /* op13: keep dev_dbg as debug, avoid dmesg spam on every tap vibration */\n"' '\n'
+              r'     "#undef dev_dbg\n"' '\n'
+              r'     "#define dev_dbg dev_err\n"' '\n'
+              r'     "#endif"),' '\n'
+              r'    ("drivers/input/misc/qcom-hv-haptics.c",' '\n'
+              r'     "\t\tdev_err(chip->dev, \"aac fill time %d\\n\", fill);",' '\n'
+              r'     "\t\tdev_dbg(chip->dev, \"aac fill time %d\\n\", fill);"),' '\n'
+          )
+          s = s.replace(a, b + a, 1)
+          compile(s, str(p), "exec")
+          p.write_text(s)
+
+          p = Path("scripts/tp_fix.py")
+          s = p.read_text()
+          a = '    print(f"tp_fix: {wrote} generated, {swept} sweep hits, {applied} edits applied, "\n'
+          assert s.count(a) == 1, "tp_fix.py smcinvoke anchor missing"
+          b = (
+              '    # Trim high-frequency smcinvoke piggyback debug spam (JlANBA 9dcbdbbf7e)\n'
+              '    smc = os.path.join(root, "securemsm-kernel/smcinvoke/compat/smcinvoke.c")\n'
+              '    if os.path.exists(smc):\n'
+              '        t = open(smc, encoding="utf-8", errors="surrogateescape").read()\n'
+              '        old_s = \'\\tpr_err("%s: invalid scenario\\\\n", __func__);\'\n'
+              '        new_s = \'\\tpr_debug("%s: invalid scenario\\\\n", __func__);\'\n'
+              '        if old_s in t:\n'
+              '            open(smc, "w", encoding="utf-8", errors="surrogateescape", newline="").write(t.replace(old_s, new_s, 1))\n'
+              '            applied += 1\n'
+          )
+          s = s.replace(a, b + a, 1)
+          compile(s, str(p), "exec")
+          p.write_text(s)
+          PYJLANBAFIX
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

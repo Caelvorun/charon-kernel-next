@@ -2,6 +2,8 @@ name: OP13 6.18.68 native SUSFS experimental
 on:
   push:
     branches: [exp/op13-61868-native-susfs]
+  pull_request:
+    branches: [exp/op13-61868-native-susfs]
   workflow_dispatch:
 
 concurrency:
@@ -253,6 +255,107 @@ jobs:
           b = 'vendor/qcom/opensource/dataipa/drivers/platform/msm/gsi/gsi.c|an error, not BUG() (scripts/oplus_fix.py)\n'
           p.write_text(s.replace(a, a + b, 1))
           PYGSIFIX
+          python3 - <<'PYPALAZIKFIX'
+          from pathlib import Path
+          # Cherry-pick small, isolated, verified bugfixes from palazik cba969ac53..8fb2e624ad:
+          # 1) CoreSight AMBA funnel/replicator/STM double qdss clk disable (palazik 219eae2748, 23edb0a178 / JlANBA ec28848)
+          # 2) QCOM SCMI vendor max_msg_size=0 to fix -ERANGE (-34) on 6.18 (palazik daea185c51 / walunt236 3701d34870)
+          # 3) Oplus gauge -ENOTSUPP log spam + waker_identify GFP_KERNEL (palazik cd242ce149 / JlANBA ec28848)
+          # 4) Oplus midas NULL/RCU-UAF fix + UFCS wait_event_idle (palazik 16a07c0ec6 / Goldzxcbug a48f4c1)
+          p = Path("scripts/soc_fix.py")
+          s = p.read_text()
+          a = (
+              r'    ("drivers/remoteproc/qcom_q6v5_pas.c",' '\n'
+              r'     "\tfor (offset = 0; offset < adsp->region_assign_count; ++offset) {\n"' '\n'
+          )
+          assert s.count(a) == 1, "soc_fix.py palazik anchor missing"
+          b = (
+              r'    # CoreSight AMBA funnel/replicator/STM: AMBA bus already manages pcdev->pclk (palazik 219eae2748, 23edb0a178)' '\n'
+              r'    ("drivers/hwtracing/coresight/coresight-funnel.c",' '\n'
+              r'     "\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\treturn -ENODEV;\n",' '\n'
+              r'     "\tif (dev_is_platform(dev)) {\t/* op13: AMBA bus already manages pcdev->pclk (qdss) */\n"' '\n'
+              r'     "\t\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\t\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\t\treturn -ENODEV;\n"' '\n'
+              r'     "\t}\n"),' '\n'
+              r'    ("drivers/hwtracing/coresight/coresight-replicator.c",' '\n'
+              r'     "\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\treturn -ENODEV;\n",' '\n'
+              r'     "\tif (dev_is_platform(dev)) {\t/* op13: AMBA bus already manages pcdev->pclk (qdss) */\n"' '\n'
+              r'     "\t\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\t\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\t\treturn -ENODEV;\n"' '\n'
+              r'     "\t}\n"),' '\n'
+              r'    ("drivers/hwtracing/coresight/coresight-stm.c",' '\n'
+              r'     "\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\treturn -ENODEV;\n",' '\n'
+              r'     "\tif (dev_is_platform(dev)) {\t/* op13: AMBA bus already manages pcdev->pclk (qdss) */\n"' '\n'
+              r'     "\t\tdrvdata->pclk = coresight_get_enable_apb_pclk(dev);\n"' '\n'
+              r'     "\t\tif (IS_ERR(drvdata->pclk))\n"' '\n'
+              r'     "\t\t\treturn -ENODEV;\n"' '\n'
+              r'     "\t}\n"),' '\n'
+              r'    # QCOM SCMI vendor protocol: 0 uses transport max (104B in 6.18) instead of 128B -ERANGE (palazik daea185c51)' '\n'
+              r'    ("drivers/firmware/arm_scmi/qcom_scmi_vendor.c",' '\n'
+              r'     "#define\tSCMI_MAX_TX_RX_SIZE\t\t128\n",' '\n'
+              r'     "#define\tSCMI_MAX_TX_RX_SIZE\t\t0\t/* op13: the transport maximum (scripts/soc_fix.py) */\n"),' '\n'
+          )
+          new_s = s.replace(a, b + a, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+
+          p = Path("scripts/oplus_fix.py")
+          s = p.read_text()
+          a = '    ("oplus_adsp_voocphy.c", "#include <../charger_ic/oplus_hal_sm8450.h>", \'#include "../charger_ic/oplus_hal_sm8450.h"\'),\n'
+          assert s.count(a) == 1, "oplus_fix.py palazik anchor missing"
+          b = (
+              r'    # gauge: suppress expected -ENOTSUPP chg_err log spam (palazik cd242ce149 / JlANBA ec28848)' '\n'
+              r'    ("mms/oplus_mms_gauge.c",' '\n'
+              r'     "\t\tchg_err(\"can' "'" r't get gauge type, rc=%d\\n\", rc);\n",' '\n'
+              r'     "\t\tif (rc != -ENOTSUPP)\t/* op13: scripts/oplus_fix.py */\n"' '\n'
+              r'     "\t\t\tchg_err(\"can' "'" r't get gauge type, rc=%d\\n\", rc);\n"),' '\n'
+              r'    ("mms/oplus_mms_gauge.c",' '\n'
+              r'     "\tif (rc < 0)\n\t\tchg_err(\"set gauge plugin status err, rc=%d\\n\", rc);\n",' '\n'
+              r'     "\tif (rc < 0 && rc != -ENOTSUPP)\t/* op13: scripts/oplus_fix.py */\n"' '\n'
+              r'     "\t\tchg_err(\"set gauge plugin status err, rc=%d\\n\", rc);\n"),' '\n'
+              r'    # waker_identify: 16 KB proc-write alloc can sleep (palazik cd242ce149 / JlANBA ec28848)' '\n'
+              r'    ("waker_identify/waker_identify.c",' '\n'
+              r'     "\tnew_node = kzalloc(sizeof(*new_node), GFP_ATOMIC);\n",' '\n'
+              r'     "\tnew_node = kzalloc(sizeof(*new_node), GFP_KERNEL);\t/* op13: scripts/oplus_fix.py */\n"),' '\n'
+              r'    # midas: fix NULL deref & RCU-exit UAF on main thread comm lookup (palazik 16a07c0ec6 / Goldzxcbug a48f4c1)' '\n'
+              r'    ("midas/v1_gki/midas_ioctl.c",' '\n'
+              r'     "\t\trcu_read_lock();\n"' '\n'
+              r'     "\t\ttask = find_task_by_vpid(midas_mmap_buf.entrys[i].id[ID_TGID]);\n"' '\n'
+              r'     "\t\trcu_read_unlock();\n"' '\n'
+              r'     "\t\tstrncpy(midas_mmap_buf.entrys[i].tgid_name, task->comm, TASK_COMM_LEN);\n",' '\n'
+              r'     "\t\trcu_read_lock();\n"' '\n'
+              r'     "\t\ttask = p->group_leader;\t/* op13: scripts/oplus_fix.py */\n"' '\n'
+              r'     "\t\tstrncpy(midas_mmap_buf.entrys[i].tgid_name, task->comm, TASK_COMM_LEN);\n"' '\n'
+              r'     "\t\trcu_read_unlock();\n"),' '\n'
+              r'    # UFCS: idle charger state-machine waits in TASK_IDLE instead of uninterruptible D (palazik 16a07c0ec6)' '\n'
+              r'    ("ufcs/ufcs_policy_engine.c",' '\n'
+              r'     "\t\twait_event(class->sm_wq, class->sm_task_wakeup);\n",' '\n'
+              r'     "\t\twait_event_idle(class->sm_wq, class->sm_task_wakeup);\t/* op13: scripts/oplus_fix.py */\n"),' '\n'
+          )
+          new_s = s.replace(a, b + a, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a = 'vendor/qcom/opensource/dataipa/drivers/platform/msm/gsi/gsi.c|an error, not BUG() (scripts/oplus_fix.py)\n'
+          assert s.count(a) == 1, "build_vendor.sh palazik FIXES anchor missing"
+          b = (
+              'vendor/oplus/kernel/charger/v2/mms/oplus_mms_gauge.c|if (rc < 0 && rc != -ENOTSUPP)\t/* op13\n'
+              'vendor/oplus/kernel/cpu/waker_identify/waker_identify.c|GFP_KERNEL);\t/* op13\n'
+              'vendor/oplus/kernel/cpu/midas/v1_gki/midas_ioctl.c|task = p->group_leader;\t/* op13\n'
+              'vendor/oplus/kernel/charger/v2/ufcs/ufcs_policy_engine.c|wait_event_idle(class->sm_wq\n'
+          )
+          p.write_text(s.replace(a, a + b, 1))
+          PYPALAZIKFIX
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

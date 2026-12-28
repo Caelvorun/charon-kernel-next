@@ -460,6 +460,26 @@ jobs:
           compile(new_s, str(p), "exec")
           p.write_text(new_s)
           PYCORESIGHTPM
+          python3 - <<'PYDROPFFSIPCLOG'
+          from pathlib import Path
+          # Cherry-pick isolated debug-module drop from walunt236@71d08bc4da:
+          # f_fs_ipc_log.ko is a pure debug FunctionFS IPC logger with 31 kretprobes on static
+          # f_fs.c functions (raw ARM64 regs[] reads + copied 6.12 internal structs) and 0 dependents.
+          # Dropping it eliminates LTO/AutoFDO IPA-SRA kretprobe crash risk (e.g. ffs_sb_fill -> init)
+          # with zero impact on USB FunctionFS / adb default behavior.
+          p = Path("device/op13/mods-drop.txt")
+          s = p.read_text()
+          if "f_fs_ipc_log" not in s.splitlines():
+              if not s.endswith("\n"):
+                  s += "\n"
+              s += (
+                  "# Pure debug FunctionFS IPC logger (31 static-function kretprobes, 0 dependents);\n"
+                  "# drop to prevent LTO/AutoFDO IPA-SRA kretprobe crash in ffs_sb_fill (walunt236 71d08bc4da)\n"
+                  "f_fs_ipc_log\n"
+              )
+              p.write_text(s)
+          assert "f_fs_ipc_log" in p.read_text().splitlines(), "mods-drop.txt f_fs_ipc_log append failed"
+          PYDROPFFSIPCLOG
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

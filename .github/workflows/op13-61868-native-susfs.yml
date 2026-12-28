@@ -431,6 +431,35 @@ jobs:
           compile(s, str(p), "exec")
           p.write_text(s)
           PYJLANBAFIX
+          python3 - <<'PYCORESIGHTPM'
+          from pathlib import Path
+          # Cherry-pick isolated CoreSight AMBA funnel s2idle PM fix from walunt236@38fcad6b6a:
+          # funnel_dev_pm_ops lacked system-sleep callbacks, causing s2idle resume to mark
+          # 10963000.funnel RPM_ACTIVE without re-enabling AMBA pcdev->pclk (qdss) and triggering
+          # repeated qdss already-disabled WARN() floods in amba_pm_runtime_suspend().
+          p = Path("scripts/soc_fix.py")
+          s = p.read_text()
+          a = (
+              r'    ("drivers/remoteproc/qcom_q6v5_pas.c",' '\n'
+              r'     "\tfor (offset = 0; offset < adsp->region_assign_count; ++offset) {\n"' '\n'
+          )
+          assert s.count(a) == 1, "soc_fix.py coresight funnel PM anchor missing"
+          b = (
+              r'    # CoreSight AMBA funnel s2idle PM: keep suspended funnel suspended across s2idle (walunt236 38fcad6b6a)' '\n'
+              r'    ("drivers/hwtracing/coresight/coresight-funnel.c",' '\n'
+              r'     "static const struct dev_pm_ops funnel_dev_pm_ops = {\n"' '\n'
+              r'     "\tSET_RUNTIME_PM_OPS(funnel_runtime_suspend, funnel_runtime_resume, NULL)\n"' '\n'
+              r'     "};\n",' '\n'
+              r'     "static const struct dev_pm_ops funnel_dev_pm_ops = {\n"' '\n'
+              r'     "\tSET_RUNTIME_PM_OPS(funnel_runtime_suspend, funnel_runtime_resume, NULL)\n"' '\n'
+              r'     "\t/* op13: keep suspended AMBA funnel suspended across s2idle (no unmatched qdss disable) */\n"' '\n'
+              r'     "\tSET_NOIRQ_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)\n"' '\n'
+              r'     "};\n"),' '\n'
+          )
+          new_s = s.replace(a, b + a, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+          PYCORESIGHTPM
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

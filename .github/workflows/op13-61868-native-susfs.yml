@@ -301,7 +301,7 @@ jobs:
               r'    # QCOM SCMI vendor protocol: 0 uses transport max (104B in 6.18) instead of 128B -ERANGE (palazik daea185c51)' '\n'
               r'    ("drivers/firmware/arm_scmi/qcom_scmi_vendor.c",' '\n'
               r'     "#define\tSCMI_MAX_TX_RX_SIZE\t\t128\n",' '\n'
-              r'     "#define\tSCMI_MAX_TX_RX_SIZE\t\t0\t/* op13: the transport'\''s maximum (scripts/soc_fix.py) */\n"),' '\n'
+              r'     "#define\tSCMI_MAX_TX_RX_SIZE\t\t0\t/* op13: the transport maximum (scripts/soc_fix.py) */\n"),' '\n'
           )
           new_s = s.replace(a, b + a, 1)
           compile(new_s, str(p), "exec")
@@ -314,9 +314,9 @@ jobs:
           b = (
               r'    # gauge: suppress expected -ENOTSUPP chg_err log spam (palazik cd242ce149 / JlANBA ec28848)' '\n'
               r'    ("mms/oplus_mms_gauge.c",' '\n'
-              r'     "\t\tchg_err(\"can'\''t get gauge type, rc=%d\\n\", rc);\n",' '\n'
+              r'     "\t\tchg_err(\"can' "'" r't get gauge type, rc=%d\\n\", rc);\n",' '\n'
               r'     "\t\tif (rc != -ENOTSUPP)\t/* op13: scripts/oplus_fix.py */\n"' '\n'
-              r'     "\t\t\tchg_err(\"can'\''t get gauge type, rc=%d\\n\", rc);\n"),' '\n'
+              r'     "\t\t\tchg_err(\"can' "'" r't get gauge type, rc=%d\\n\", rc);\n"),' '\n'
               r'    ("mms/oplus_mms_gauge.c",' '\n'
               r'     "\tif (rc < 0)\n\t\tchg_err(\"set gauge plugin status err, rc=%d\\n\", rc);\n",' '\n'
               r'     "\tif (rc < 0 && rc != -ENOTSUPP)\t/* op13: scripts/oplus_fix.py */\n"' '\n'

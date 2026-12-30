@@ -480,6 +480,83 @@ jobs:
               p.write_text(s)
           assert "f_fs_ipc_log" in p.read_text().splitlines(), "mods-drop.txt f_fs_ipc_log append failed"
           PYDROPFFSIPCLOG
+          python3 - <<'PYGMUHFI'
+          from pathlib import Path
+          # Cherry-pick isolated SM8750 KGSL GMU HFI guard from walunt236@9241695347:
+          # SM8750 (Adreno 830 / gen80000_gmu.bin) uses host_based_dcvs=true and does not implement
+          # SM8850's HFI_VALUE_DCVS_TUNING_PARAM (0x84); sending it triggers GMU HFI Error 8/1345
+          # (HandleHfiCommand) -> Fault id:32 -> 5.7 MB GMU boot snapshot & cold reset.
+          p = Path("scripts/tp_op13_fix.py")
+          s = p.read_text()
+          a = '     "\\t(void)md;\\n"),\n]\n'
+          assert s.count(a) == 1, "tp_op13_fix.py adreno_gen8_hwsched_hfi anchor missing"
+          b = (
+              '     "\\t(void)md;\\n"),\n'
+              r'    # SM8750 uses host_based_dcvs=true; skip SM8850-only GMU DCVS HFI calls (walunt236 9241695347)' '\n'
+              r'    ("graphics-kernel/adreno_gen8_hwsched_hfi.c",' '\n'
+              r'     "int gen8_hwsched_set_gmu_based_dcvs_value(struct adreno_device *adreno_dev, u32 type,\n"' '\n'
+              r'     "\t\tu32 subtype, u32 val, bool default_vote)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tint ret;\n",' '\n'
+              r'     "int gen8_hwsched_set_gmu_based_dcvs_value(struct adreno_device *adreno_dev, u32 type,\n"' '\n'
+              r'     "\t\tu32 subtype, u32 val, bool default_vote)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tint ret;\n\n"' '\n'
+              r'     "\t/* op13: SM8750 uses host_based_dcvs; skip GMU-based DCVS HFI (scripts/tp_op13_fix.py) */\n"' '\n'
+              r'     "\tif (KGSL_DEVICE(adreno_dev)->host_based_dcvs)\n"' '\n'
+              r'     "\t\treturn 0;\n"),' '\n'
+              r'    ("graphics-kernel/adreno_gen8_hwsched_hfi.c",' '\n'
+              r'     "void gen8_hwsched_set_tuning_attrs(struct adreno_device *adreno_dev, u32 type,\n"' '\n'
+              r'     "\t\tu32 subtype, u32 val)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tstruct adreno_hwsched *hwsched = &adreno_dev->hwsched;\n"' '\n'
+              r'     "\tint ret;\n"' '\n'
+              r'     "\tu32 data = GPU_DCVS_TUNING_INVALID_VALUE;\n",' '\n'
+              r'     "void gen8_hwsched_set_tuning_attrs(struct adreno_device *adreno_dev, u32 type,\n"' '\n'
+              r'     "\t\tu32 subtype, u32 val)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tstruct adreno_hwsched *hwsched = &adreno_dev->hwsched;\n"' '\n'
+              r'     "\tint ret;\n"' '\n'
+              r'     "\tu32 data = GPU_DCVS_TUNING_INVALID_VALUE;\n\n"' '\n'
+              r'     "\t/* op13: SM8750 uses host_based_dcvs; skip GMU DCVS tuning set HFI (scripts/tp_op13_fix.py) */\n"' '\n'
+              r'     "\tif (KGSL_DEVICE(adreno_dev)->host_based_dcvs)\n"' '\n'
+              r'     "\t\treturn;\n"),' '\n'
+              r'    ("graphics-kernel/adreno_gen8_hwsched_hfi.c",' '\n'
+              r'     "void gen8_hwsched_hfi_get_dcvs_tuning_attrs(struct adreno_device *adreno_dev,\n"' '\n'
+              r'     "\tu32 subtype, u32 *data)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tstruct hfi_get_value_cmd cmd;\n"' '\n'
+              r'     "\tstruct device *gmu_pdev_dev = GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev));\n"' '\n'
+              r'     "\tstruct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);\n"' '\n'
+              r'     "\tstruct gen8_hwsched_hfi *hfi = to_gen8_hwsched_hfi(adreno_dev);\n"' '\n'
+              r'     "\tstruct pending_cmd pending_ack;\n"' '\n'
+              r'     "\tu32 seqnum;\n"' '\n'
+              r'     "\tu32 num_values;\n"' '\n'
+              r'     "\tu32 total_dwords;\n"' '\n'
+              r'     "\tu32 hdr_size_in_dwords = 2;\n"' '\n'
+              r'     "\tint ret;\n",' '\n'
+              r'     "void gen8_hwsched_hfi_get_dcvs_tuning_attrs(struct adreno_device *adreno_dev,\n"' '\n'
+              r'     "\tu32 subtype, u32 *data)\n"' '\n'
+              r'     "{\n"' '\n'
+              r'     "\tstruct hfi_get_value_cmd cmd;\n"' '\n'
+              r'     "\tstruct device *gmu_pdev_dev = GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev));\n"' '\n'
+              r'     "\tstruct gen8_gmu_device *gmu = to_gen8_gmu(adreno_dev);\n"' '\n'
+              r'     "\tstruct gen8_hwsched_hfi *hfi = to_gen8_hwsched_hfi(adreno_dev);\n"' '\n'
+              r'     "\tstruct pending_cmd pending_ack;\n"' '\n'
+              r'     "\tu32 seqnum;\n"' '\n'
+              r'     "\tu32 num_values;\n"' '\n'
+              r'     "\tu32 total_dwords;\n"' '\n'
+              r'     "\tu32 hdr_size_in_dwords = 2;\n"' '\n'
+              r'     "\tint ret;\n\n"' '\n'
+              r'     "\t/* op13: SM8750 gen80000_gmu.bin rejects HFI_VALUE_DCVS_TUNING_PARAM (8/1345) under host_based_dcvs (scripts/tp_op13_fix.py) */\n"' '\n'
+              r'     "\tif (KGSL_DEVICE(adreno_dev)->host_based_dcvs)\n"' '\n'
+              r'     "\t\treturn;\n"),' '\n'
+              ']\n'
+          )
+          new_s = s.replace(a, b, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+          PYGMUHFI
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

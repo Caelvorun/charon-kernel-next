@@ -259,7 +259,7 @@ jobs:
           extra = f'$C/scripts/config --file "$O/.config" {kcfg}'
           if nm == "off":
               extra += ' -d NOMOUNT'
-              s = s.replace(' -e NOMOUNT', ' -d NOMOUNT')
+              s = s.replace('-e NOMOUNT', '-d NOMOUNT')
               s = s.replace(' NOMOUNT ', ' ')
           p.write_text(s.replace(a, extra + '\n' + a + '\ngrep -qx "CONFIG_KSU=y" "$O/.config"'))
           PYCONFIG
@@ -590,7 +590,7 @@ jobs:
               r'     "\t\treturn;\n"),' '\n'
               ']\n'
           )
-          new_s = s.replace(a, b + a, 1)
+          new_s = s.replace(a, b, 1)
           compile(new_s, str(p), "exec")
           p.write_text(new_s)
           PYGMUHFI

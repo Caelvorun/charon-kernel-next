@@ -92,13 +92,23 @@ jobs:
           rustc --version; bindgen --version
 
       - name: Sources
-        run: bash scripts/fetch.sh
+        run: |
+          python3 - <<'PYKSU'
+          from pathlib import Path
+          p = Path("scripts/fetch.sh")
+          s = p.read_text()
+          old = "KSU_REV=861089b5a268567ea4fe5a611d2e258361e8d84e"
+          new = "KSU_REV=069328106328df363e33d6c0cbd66d4e8f181bed"
+          assert s.count(old) == 1, "fetch.sh KSU_REV anchor missing"
+          p.write_text(s.replace(old, new, 1))
+          PYKSU
+          bash scripts/fetch.sh
 
       - name: Prepare pinned native SUSFS integration
         run: |
           set -euo pipefail
           git init -q src/susfs4ksu
-          git -C src/susfs4ksu fetch --depth=1 https://github.com/LingLuo17/susfs4ksu.git ddea280083df656ddf0bc60c5c6b2d75b08d097d
+          git -C src/susfs4ksu fetch --depth=1 https://github.com/LingLuo17/susfs4ksu.git da014eb43c850de9ec9d03b282cc09e8d0a97b3d
           git -C src/susfs4ksu checkout -q FETCH_HEAD
           cat > tools/charon_susfs.sh <<'SUSFS_SCRIPT'
           set -euo pipefail
@@ -106,8 +116,8 @@ jobs:
           SUS="$ROOT/src/susfs4ksu"
           KSU="$ROOT/src/KernelSU-LKM"
           test "$(git -C "$C" rev-parse HEAD)" = 32ad3c73f56946fe24e5d5c8a52c197b171d0692
-          test "$(git -C "$KSU" rev-parse HEAD)" = 861089b5a268567ea4fe5a611d2e258361e8d84e
-          test "$(git -C "$SUS" rev-parse HEAD)" = ddea280083df656ddf0bc60c5c6b2d75b08d097d
+          test "$(git -C "$KSU" rev-parse HEAD)" = 069328106328df363e33d6c0cbd66d4e8f181bed
+          test "$(git -C "$SUS" rev-parse HEAD)" = da014eb43c850de9ec9d03b282cc09e8d0a97b3d
           P="$SUS/kernel_patches"
           git -C "$KSU" apply --check "$P/KernelSU/10_enable_susfs_for_ksu.patch"
           SUS_PATCH="$ROOT/out/50_add_susfs_in_gki-android17-6.18.rebased.patch"

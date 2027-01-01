@@ -48,6 +48,14 @@ jobs:
           ref: dee6b61e7a64e409afb899fc9759ede78cf6ad86
           persist-credentials: false
 
+      - name: Checkout charon local patches overlay
+        uses: actions/checkout@v4
+        with:
+          path: charon-overlay
+          sparse-checkout: |
+            patches
+          persist-credentials: false
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
@@ -250,7 +258,11 @@ jobs:
           s = p.read_text()
           a = 'bash "$ROOT/tools/prep_common.sh"'
           assert s.count(a) == 1
-          p.write_text(s.replace(a, a + '\nmkdir -p "$ROOT/out"\nbash "$ROOT/tools/charon_manager.sh" 2>&1 | tee "$ROOT/out/manager-preflight.log"\ntest "${PIPESTATUS[0]}" = 0'))
+          nap_hook = (
+              '\ngit -C "$C" apply --check "$ROOT/charon-overlay/patches/cpuidle-nap-arm64-6.18.patch"'
+              '\ngit -C "$C" apply "$ROOT/charon-overlay/patches/cpuidle-nap-arm64-6.18.patch"'
+          )
+          p.write_text(s.replace(a, a + '\nmkdir -p "$ROOT/out"\nbash "$ROOT/tools/charon_manager.sh" 2>&1 | tee "$ROOT/out/manager-preflight.log"\ntest "${PIPESTATUS[0]}" = 0' + nap_hook))
 
           p = Path("tools/config_gki.sh")
           s = p.read_text()
@@ -717,6 +729,7 @@ jobs:
           grep -qx CONFIG_TMPFS_XATTR=y out/gki/.config
           grep -qx CONFIG_TMPFS_POSIX_ACL=y out/gki/.config
           grep -qx CONFIG_EXT4_FS=y out/gki/.config
+          grep -qx '# CONFIG_CPU_IDLE_GOV_NAP is not set' out/gki/.config
           if [ "$NOMOUNT_MODE" = "builtin" ]; then
             grep -qx CONFIG_NOMOUNT=y out/gki/.config
           else
@@ -739,6 +752,12 @@ jobs:
               ;;
           esac
           test -s out/boot/boot-full.img
+          (
+            . scripts/env.sh
+            "${KMAKE[@]}" drivers/cpuidle/governors/nap/nap.o
+            test -s "$O/drivers/cpuidle/governors/nap/nap.o"
+            echo "NAP L1 compile-check: drivers/cpuidle/governors/nap/nap.o built cleanly (CONFIG_CPU_IDLE_GOV_NAP remains off in Image)"
+          )
 
       - name: Collect
         if: always()

@@ -590,10 +590,55 @@ jobs:
               r'     "\t\treturn;\n"),' '\n'
               ']\n'
           )
-          new_s = s.replace(a, b, 1)
+          new_s = s.replace(a, b + a, 1)
           compile(new_s, str(p), "exec")
           p.write_text(new_s)
           PYGMUHFI
+
+          python3 - <<'PYMUTEXFIX'
+          from pathlib import Path
+          # Backport JlANBA r12 (29ece4dfac) mutex wait_list double-add fix for both
+          # mods8750 oplus_locking_strategy (synchronize/mutex.c) and WALT mvp_locking.c.
+          p = Path("scripts/oplus_fix.py")
+          s = p.read_text()
+          a = '    ("synchronize/mutex.h",\n'
+          assert s.count(a) == 1
+          b = (
+              r'    ("synchronize/mutex.c",' '\n'
+              r'     "\tif (likely(locking_opt_enable(LK_MUTEX_ENABLE)))\n\t\t*already_on_list = mutex_list_add(current, &waiter->list, list, lock);",' '\n'
+              r'     "\tif (likely(locking_opt_enable(LK_MUTEX_ENABLE)) && !(*already_on_list))\n\t\t*already_on_list = mutex_list_add(current, &waiter->list, list, lock);"),' '\n'
+          )
+          new_s = s.replace(a, b + a, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a = 'vendor/oplus/kernel/charger/v2/ufcs/ufcs_policy_engine.c|wait_event_idle(class->sm_wq\n'
+          assert s.count(a) == 1
+          b = 'vendor/oplus/kernel/synchronize/mutex.c|!(*already_on_list)\n'
+          p.write_text(s.replace(a, a + b, 1))
+
+          p = Path("scripts/walt_fix.py")
+          s = p.read_text()
+          a = (
+              '     "\\t\\tdouble_dequeue = true;\\n"\n'
+              '     "\\t}\\n"),\n'
+              ']\n'
+          )
+          assert s.count(a) == 1
+          b = (
+              '     "\\t\\tdouble_dequeue = true;\\n"\n'
+              '     "\\t}\\n"),\n'
+              r'    ("mvp_locking.c",' '\n'
+              r'     "\tif (!lock || !waiter || !list)\n\t\treturn;\n",' '\n'
+              r'     "\tif (!lock || !waiter || !list || *already_on_list)\n\t\treturn;\n"),' '\n'
+              ']\n'
+          )
+          new_s = s.replace(a, b + a[len(a):], 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+          PYMUTEXFIX
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

@@ -616,7 +616,7 @@ jobs:
           s = p.read_text()
           a = 'vendor/oplus/kernel/charger/v2/ufcs/ufcs_policy_engine.c|wait_event_idle(class->sm_wq\n'
           assert s.count(a) == 1
-          b = 'vendor/oplus/kernel/synchronize/mutex.c|!(*already_on_list)\n'
+          b = 'vendor/oplus/kernel/synchronize/mutex.c|&& !(*already_on_list)\n'
           p.write_text(s.replace(a, a + b, 1))
 
           p = Path("scripts/walt_fix.py")
@@ -640,7 +640,7 @@ jobs:
           p.write_text(new_s)
           PYMUTEXFIX
           grep -q 'synchronize/mutex.c' scripts/oplus_fix.py
-          grep -q 'vendor/oplus/kernel/synchronize/mutex.c|!(\*already_on_list)' scripts/build_vendor.sh
+          grep -qF 'vendor/oplus/kernel/synchronize/mutex.c|&& !(*already_on_list)' scripts/build_vendor.sh
           grep -q 'mvp_locking.c' scripts/walt_fix.py
           echo "PYMUTEXFIX: verified oplus_fix.py, build_vendor.sh, walt_fix.py"
 

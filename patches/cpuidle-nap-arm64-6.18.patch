@@ -1,0 +1,1534 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Arushingu <arushingu@disroot.org>
+Subject: [PATCH] cpuidle: Add fixed-point ARM64 NAP v0.6.7-fp governor for 6.18 (opt-in, default off)
+
+Ported from Arushingu/Bernkastel (GPL-3.0 repo; patch files SPDX GPL-2.0 /
+GPL-2.0-only), commit c77cb511e09e:
+  https://github.com/Arushingu/Bernkastel/blob/c77cb511e09e/patches/cpuidle-nap-arm64-6.12.patch
+
+L1 adaptations for Charon Android 17 ACK 6.18.68 (ARM64):
+- Verified Linux 6.18 cpuidle governor API compatibility:
+  struct cpuidle_governor callbacks (.enable/.disable/.select/.reflect),
+  cpuidle_governor_latency_req(), tick_nohz_get_sleep_length(),
+  tick_nohz_tick_stopped(), tick_nohz_idle_got_tick(), local_clock() via
+  <linux/sched/clock.h>, kstat_cpu_irqs_sum() via <linux/kernel_stat.h>,
+  and bus_get_dev_root(&cpu_subsys).
+- Explicit `default n` on CONFIG_CPU_IDLE_GOV_NAP (stays disabled in GKI
+  .config unless explicitly opted in).
+- Lowered NAP_RATING from 25 to 15 (below teo=19 and menu=20) so NAP
+  never hijacks the default cpuidle governor even when built in; runtime
+  selection remains opt-in via cpuidle.governor=nap or sysfs.
+
+Original description:
+Clean-room integer fixed-point implementation of the Neural Adaptive
+Predictor (NAP) survival-distribution cpuidle governor architecture
+(ARM64):
+- 11 features: 7 time features (next timer, last 5 idle lengths, last
+  busy period) via 16-knot piecewise-linear octave embeddings (2^9 ..
+  2^24 ns) plus 4 standardized dense features (timer/tick ratio, busy
+  CPU count, IRQ wakeup flag, and early non-timer wakeup flag).
+- Compact L1D-friendly Q4.12 fixed-point MLP (16 hidden ReLU units,
+  16 survival probability outputs, ~4.3 KB per CPU) with pretrained
+  mobile prior weights and exact 257-entry Q16 sigmoid LUT.
+- O(bins + states) exact integration of expected energy E and expected
+  avoidable wakeup latency L via prefix sums, separating tied DT
+  target_residency_ns states via max(res_ns, 3 * exit_latency_ns) and
+  skipping suspend-only sentinel states (residency >= 1 h).
+- Per-CPU closed-loop budget_ppm latency controller (default 4000 ppm)
+  and masked cross-entropy online SGD deferred to select() so wakeup
+  reflect() stays minimal.
+- Rejection-aware fast step-down with per-state exponential backoff
+  (2 ms..512 ms).
+- Pure 16/32/64-bit integer arithmetic with zero FPU/SIMD usage and no
+  signed negative shifts (UBSAN-clean), safe under irqs_disabled() in
+  ARM64 do_idle(), with zero kernel struct or GKI KMI changes.
+
+diff --git a/drivers/cpuidle/Kconfig b/drivers/cpuidle/Kconfig
+index cac5997..20456a3 100644
+--- a/drivers/cpuidle/Kconfig
++++ b/drivers/cpuidle/Kconfig
+@@ -44,6 +44,19 @@ config CPU_IDLE_GOV_HALTPOLL
+ 
+ 	  Some virtualized workloads benefit from using it.
+ 
++config CPU_IDLE_GOV_NAP
++	bool "Neural Adaptive Predictor (NAP) fixed-point governor"
++	depends on CPU_IDLE
++	default n
++	help
++	  A fixed-point integer neural cpuidle governor (11 features,
++	  16-knot piecewise-linear time embeddings, 16 hidden units,
++	  16-bin survival distribution) that minimizes expected energy plus
++	  latency-weighted avoidable wakeup latency (E + lambda * L) with a
++	  per-CPU latency budget controller and online masked cross-entropy
++	  SGD. Uses pure integer arithmetic (no FPU/SIMD), safe on ARM64
++	  with local IRQs disabled in do_idle().
++
+ config DT_IDLE_STATES
+ 	bool
+ 
+diff --git a/drivers/cpuidle/governors/Makefile b/drivers/cpuidle/governors/Makefile
+index 63abb53..ae68889 100644
+--- a/drivers/cpuidle/governors/Makefile
++++ b/drivers/cpuidle/governors/Makefile
+@@ -7,3 +7,4 @@ obj-$(CONFIG_CPU_IDLE_GOV_LADDER) += ladder.o
+ obj-$(CONFIG_CPU_IDLE_GOV_MENU) += menu.o
+ obj-$(CONFIG_CPU_IDLE_GOV_TEO) += teo.o
+ obj-$(CONFIG_CPU_IDLE_GOV_HALTPOLL) += haltpoll.o
++obj-$(CONFIG_CPU_IDLE_GOV_NAP) += nap/
+diff --git a/drivers/cpuidle/governors/nap/Makefile b/drivers/cpuidle/governors/nap/Makefile
+new file mode 100644
+index 0000000..9427fa1
+--- /dev/null
++++ b/drivers/cpuidle/governors/nap/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-y := nap.o
+diff --git a/drivers/cpuidle/governors/nap/nap.c b/drivers/cpuidle/governors/nap/nap.c
+new file mode 100644
+index 0000000..b03a7f5
+--- /dev/null
++++ b/drivers/cpuidle/governors/nap/nap.c
+@@ -0,0 +1,1146 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * nap.c - Fixed-point Neural Adaptive Predictor (NAP) cpuidle governor
++ *
++ * Clean-room integer fixed-point implementation of the survival-distribution
++ * NAP cpuidle governor architecture. Predicts the 16-bin survival function
++ * P(idle >= 2^(9+g) ns) from 7 piecewise-linear time features and 4 dense
++ * system features, integrates expected energy E and expected avoidable
++ * wakeup latency L in O(bins + states) via prefix sums, selects the state
++ * minimizing E + lambda * L, and adapts both lambda (via a per-CPU
++ * budget_ppm controller) and the neural weights (via masked cross-entropy
++ * online SGD deferred to the next select() so wakeup latency is unaffected).
++ *
++ * All arithmetic uses plain 16/32/64-bit integer fixed-point operations
++ * (Q4.12 weights, Q16 probabilities) with zero FPU or SIMD usage, making it
++ * safe inside ARM64 do_idle()/cpuidle_select() with local IRQs disabled.
++ */
++
++#include <linux/atomic.h>
++#include <linux/bitops.h>
++#include <linux/cpu.h>
++#include <linux/cpuidle.h>
++#include <linux/cpumask.h>
++#include <linux/device.h>
++#include <linux/init.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/kernel_stat.h>
++#include <linux/kobject.h>
++#include <linux/ktime.h>
++#include <linux/math64.h>
++#include <linux/minmax.h>
++#include <linux/percpu.h>
++#include <linux/sched/clock.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++#include <linux/tick.h>
++#include <linux/types.h>
++
++#include "../gov.h"
++#include "nap.h"
++#include "nap_weights.h"
++
++#define NAP_VERSION		"0.6.7-fp"
++#define NAP_RATING		15	/* below teo (19) & menu (20): opt-in only */
++
++#define NAP_LAMBDA_INIT_Q8	(1024ULL << 8)
++#define NAP_LAMBDA_MIN_Q8	(1ULL << 8)
++#define NAP_LAMBDA_MAX_Q8	(65536ULL << 8)
++#define NAP_MAX_EFF_RES_NS	1000000000ULL	/* 1 s cap for energy model */
++#define NAP_SENTINEL_RES_NS	(3600ULL * NSEC_PER_SEC) /* s2idle sentinel */
++#define NAP_REJ_BACKOFF_MIN_US	2000U		/* 2 ms initial backoff */
++#define NAP_REJ_BACKOFF_MAX_US	512000U		/* 512 ms max backoff */
++
++/* Representative idle durations (ns) for the 17 survival intervals */
++static const u64 nap_bin_rep_ns[NAP_N_BINS] = {
++	256ULL,
++	768ULL, 1536ULL, 3072ULL, 6144ULL, 12288ULL, 24576ULL, 49152ULL,
++	98304ULL, 196608ULL, 393216ULL, 786432ULL, 1572864ULL, 3145728ULL,
++	6291456ULL, 12582912ULL, 65536000ULL,
++};
++
++/* Global sysfs-tunable parameters (lockless READ_ONCE/WRITE_ONCE) */
++static unsigned int nap_budget_ppm = 4000;
++static unsigned int nap_learning_rate = 20;	/* per mille (20 = 0.02) */
++static unsigned int nap_learn_enabled = 1;
++static unsigned int nap_tick_stop_cost_ns = 3000;
++static unsigned int nap_tick_wake_cost_ns = 5000;
++static unsigned int nap_power_milli[CPUIDLE_STATE_MAX] = {
++	1000, 420, 200, 110, 75, 50, 25, 12, 8, 5,
++};
++static atomic_t nap_power_gen = ATOMIC_INIT(1);
++static atomic_t nap_nr_idle = ATOMIC_INIT(0);
++
++static DEFINE_PER_CPU(struct nap_cpu, nap_cpus);
++
++/* ==================== Fixed-point math helpers ==================== */
++
++static inline s16 nap_clamp_weight(s64 v)
++{
++	if (v > NAP_WEIGHT_MAX)
++		return NAP_WEIGHT_MAX;
++	if (v < -NAP_WEIGHT_MAX)
++		return -NAP_WEIGHT_MAX;
++	return (s16)v;
++}
++
++/*
++ * nap_log2_q12() - log2(v) in Q20.12 (1.0 == 4096).
++ * Exact at all powers of two; minimax cubic for log2(1+x) on [0, 1)
++ * with coefficients summing to 4096 (max error ~0.0011 bits).
++ */
++static inline s32 nap_log2_q12(u64 v)
++{
++	int n;
++	u64 mant;
++	s32 x, t, frac;
++
++	if (unlikely(v <= 1))
++		return 0;
++
++	n = fls64(v) - 1;
++	mant = (n >= 12) ? (v >> (n - 12)) : (v << (12 - n));
++	x = (s32)mant - NAP_Q12_ONE;
++
++	t = (s32)(((s64)x * 641) >> 12) - 2365;
++	t = (s32)(((s64)x * t) >> 12) + 5820;
++	frac = (s32)(((s64)x * t) >> 12);
++
++	return (n << 12) + frac;
++}
++
++/*
++ * nap_sigmoid_q16() - sigmoid(x) for Q16 input x, returning Q16 in [22, 65514].
++ * Monotone, symmetric, and exact at x == 0 (returns 32768).
++ */
++static inline s32 nap_sigmoid_q16(s32 x)
++{
++	const s32 range = 8 << 16;
++	u32 u, idx, frac;
++	s32 y0, y1;
++
++	if (x <= -range)
++		return nap_sigmoid_lut[0];
++	if (x >= range)
++		return nap_sigmoid_lut[256];
++
++	u = (u32)(x + range);
++	idx = u >> 12;
++	frac = u & 0xFFFu;
++	y0 = nap_sigmoid_lut[idx];
++	y1 = nap_sigmoid_lut[idx + 1];
++
++	return y0 + (s32)(((s64)(y1 - y0) * frac) >> 12);
++}
++
++/* ==================== State energy & oracle helpers ==================== */
++
++/*
++ * Build per-CPU effective residencies and cumulative break-even entry energies.
++ * When adjacent deeper states share an identical DT target_residency_ns
++ * (e.g. MediaTek MT6789 mcusysoff..system_bus all at 4000 us while exit
++ * latency grows from 1.05 ms to 4.10 ms), separate tied states using
++ * max(res_ns, 3 * exit_latency_ns) so high-latency states are only chosen
++ * when expected idle time clearly justifies their wakeup cost.
++ */
++static void nap_refresh_state_model(struct nap_cpu *d,
++				    struct cpuidle_driver *drv)
++{
++	int count = min_t(int, drv->state_count, CPUIDLE_STATE_MAX);
++	int s;
++
++	d->eff_res_ns[0] = (u64)max_t(s64, drv->states[0].target_residency_ns, 0);
++	d->entry_energy_us[0] = 0;
++
++	for (s = 1; s < count; s++) {
++		u32 p_prev = READ_ONCE(nap_power_milli[s - 1]);
++		u32 p_cur = READ_ONCE(nap_power_milli[s]);
++		u64 dp = (p_prev > p_cur) ? (p_prev - p_cur) : 0;
++		u64 raw_res = (u64)max_t(s64, drv->states[s].target_residency_ns, 0);
++		u64 lat_ns = (u64)max_t(s64, drv->states[s].exit_latency_ns, 0);
++		u64 eff_res = raw_res;
++		u64 capped_res;
++
++		if (eff_res <= d->eff_res_ns[s - 1])
++			eff_res = max_t(u64, eff_res,
++					max_t(u64, lat_ns * 3ULL,
++					      d->eff_res_ns[s - 1] + 1ULL));
++
++		d->eff_res_ns[s] = eff_res;
++		capped_res = min_t(u64, eff_res, NAP_MAX_EFF_RES_NS);
++		d->entry_energy_us[s] = d->entry_energy_us[s - 1] +
++					dp * (capped_res >> 10);
++	}
++	d->power_gen = atomic_read(&nap_power_gen);
++}
++
++static inline bool nap_is_sentinel_state(struct cpuidle_driver *drv, int s)
++{
++	return s > 0 &&
++	       (u64)max_t(s64, drv->states[s].target_residency_ns, 0) >=
++	       NAP_SENTINEL_RES_NS;
++}
++
++static inline int nap_oracle_state(const struct nap_cpu *d,
++				   struct cpuidle_driver *drv,
++				   struct cpuidle_device *dev,
++				   int state_count, u64 dur_ns,
++				   s64 latency_req)
++{
++	int best = 0;
++	int s;
++
++	for (s = 1; s < state_count; s++) {
++		if (dev->states_usage[s].disable)
++			continue;
++		if (nap_is_sentinel_state(drv, s))
++			continue;
++		if (drv->states[s].exit_latency_ns > latency_req)
++			continue;
++		if (d->eff_res_ns[s] <= dur_ns)
++			best = s;
++	}
++	return best;
++}
++
++static int nap_find_shallower_state(const struct nap_cpu *d,
++				    struct cpuidle_driver *drv,
++				    struct cpuidle_device *dev,
++				    int from_idx, u64 dur_ns,
++				    s64 latency_req, u64 now_ns)
++{
++	int s;
++
++	for (s = from_idx - 1; s >= 0; s--) {
++		if (dev->states_usage[s].disable)
++			continue;
++		if (nap_is_sentinel_state(drv, s))
++			continue;
++		if (s > 0 && now_ns < d->rej_until_ns[s])
++			continue;
++		if (drv->states[s].exit_latency_ns > latency_req)
++			continue;
++		if (s == 0 || d->eff_res_ns[s] <= dur_ns)
++			return s;
++	}
++	return 0;
++}
++
++/* ==================== Online SGD & budget controller ==================== */
++
++static void nap_learn_step(struct nap_cpu *d, u64 actual_ns, bool tick_trunc)
++{
++	s32 dz[NAP_N_OUT];
++	s32 dh[NAP_N_HID];
++	s32 ldz[NAP_N_OUT];
++	s32 ldh[NAP_N_HID];
++	s64 lr = ((s64)READ_ONCE(nap_learning_rate) * NAP_Q16_ONE) / 1000;
++	int o, j, k;
++
++	for (o = 0; o < NAP_N_OUT; o++) {
++		u64 thresh = 1ULL << (NAP_GRID_BASE + o);
++
++		if (tick_trunc && thresh > actual_ns) {
++			dz[o] = 0;
++		} else {
++			s32 y = (actual_ns >= thresh) ? NAP_Q16_ONE : 0;
++
++			dz[o] = d->s_raw[o] - y;
++		}
++	}
++
++	for (j = 0; j < NAP_N_HID; j++) {
++		s64 sum = 0;
++
++		if (d->hid[j] <= 0) {
++			dh[j] = 0;
++			continue;
++		}
++		for (o = 0; o < NAP_N_OUT; o++)
++			sum += (s64)dz[o] * d->w.w2[j][o];
++		dh[j] = (s32)(sum >> 12);
++	}
++
++	for (o = 0; o < NAP_N_OUT; o++) {
++		s64 g = (lr * dz[o]) >> 16;
++
++		ldz[o] = (s32)g;
++		d->w.b2[o] = nap_clamp_weight((s64)d->w.b2[o] - (g >> 4));
++	}
++	for (j = 0; j < NAP_N_HID; j++) {
++		s64 hj = d->hid[j];
++		s16 *w2j;
++
++		if (hj <= 0)
++			continue;
++		w2j = d->w.w2[j];
++		for (o = 0; o < NAP_N_OUT; o++)
++			w2j[o] = nap_clamp_weight((s64)w2j[o] -
++						  (((s64)ldz[o] * hj) >> 16));
++	}
++
++	for (j = 0; j < NAP_N_HID; j++) {
++		s64 g = (lr * dh[j]) >> 16;
++
++		ldh[j] = (s32)g;
++		if (g)
++			d->w.b1[j] = nap_clamp_weight((s64)d->w.b1[j] -
++						      (g >> 4));
++	}
++	for (k = 0; k < NAP_N_ACTIVE; k++) {
++		s64 c = d->active_coef[k];
++		s16 *w1r;
++
++		if (!c)
++			continue;
++		w1r = d->w.w1[d->active_row[k]];
++		for (j = 0; j < NAP_N_HID; j++) {
++			if (!ldh[j])
++				continue;
++			w1r[j] = nap_clamp_weight((s64)w1r[j] -
++						  (((s64)ldh[j] * c) >> 16));
++		}
++	}
++
++	d->stats.learns++;
++}
++
++static noinline void nap_process_prev_sample(struct nap_cpu *d,
++					     struct cpuidle_driver *drv,
++					     struct cpuidle_device *dev,
++					     int state_count, s64 latency_req)
++{
++	u64 actual_ns = d->sample_actual_ns;
++	u64 budget = READ_ONCE(nap_budget_ppm);
++	int entered = clamp_t(int, d->sample_entered_idx, 0, state_count - 1);
++	int opt;
++	u64 lat_c, lat_o, avoid_ns, cycle_ns;
++
++	if (READ_ONCE(nap_learn_enabled))
++		nap_learn_step(d, actual_ns, d->sample_tick_trunc);
++
++	/* Evaluate avoidable latency and overshoot against the ACTUAL entered state */
++	opt = nap_oracle_state(d, drv, dev, state_count, actual_ns, latency_req);
++	lat_c = (u64)max_t(s64, drv->states[entered].exit_latency_ns, 0);
++	lat_o = (u64)max_t(s64, drv->states[opt].exit_latency_ns, 0);
++	avoid_ns = (lat_c > lat_o) ? (lat_c - lat_o) : 0;
++	if (d->last_stopped_tick && actual_ns < TICK_NSEC)
++		avoid_ns += READ_ONCE(nap_tick_wake_cost_ns);
++
++	d->stats.avoids_ns += avoid_ns;
++	if (entered > 0 &&
++	    actual_ns < (u64)max_t(s64, drv->states[entered].target_residency_ns, 0))
++		d->stats.overshoots++;
++
++	cycle_ns = min_t(u64, d->last_busy_ns + actual_ns, 10000000000ULL);
++	d->avoid_ewma_ns = d->avoid_ewma_ns - (d->avoid_ewma_ns >> 6) +
++			   min_t(u64, avoid_ns, 1000000000ULL);
++	d->cycle_ewma_ns = d->cycle_ewma_ns - (d->cycle_ewma_ns >> 6) + cycle_ns;
++
++	/* Compare EWMA latency share against budget_ppm (+/- 5% deadband) */
++	if (d->cycle_ewma_ns > 0) {
++		u64 lhs = d->avoid_ewma_ns * 1000000ULL;
++		u64 hi = d->cycle_ewma_ns * (budget + budget / 20);
++		u64 lo = d->cycle_ewma_ns * (budget - budget / 20);
++		u64 step = max_t(u64, d->lambda_q8 >> 6, 1ULL);
++
++		if (lhs > hi) {
++			d->lambda_q8 = min_t(u64, d->lambda_q8 + step,
++					     NAP_LAMBDA_MAX_Q8);
++		} else if (lhs < lo) {
++			if (d->lambda_q8 > step + NAP_LAMBDA_MIN_Q8)
++				d->lambda_q8 -= step;
++			else
++				d->lambda_q8 = NAP_LAMBDA_MIN_Q8;
++		}
++	}
++
++	d->have_sample = false;
++	d->sample_ready = false;
++}
++
++/* ==================== Governor callbacks ==================== */
++
++static int nap_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
++		      bool *stop_tick)
++{
++	struct nap_cpu *d = this_cpu_ptr(&nap_cpus);
++	int state_count = min_t(int, drv->state_count, CPUIDLE_STATE_MAX);
++	s64 latency_req;
++	ktime_t delta_tick;
++	u64 timer_ns, delta_tick_ns, now_ns, busy_ns;
++	int min_state = 0;
++	int s, b, t, j, o, k, aidx;
++	s32 log_timer = 0, log_tick;
++	s32 S[NAP_N_OUT], pb[NAP_N_BINS];
++	u64 prob_by_opt[CPUIDLE_STATE_MAX];
++	u64 wlat_by_opt[CPUIDLE_STATE_MAX];
++	u64 sum_t_q16 = 0, E_t, pref_prob = 0, pref_wlat = 0;
++	u64 best_cost = U64_MAX;
++	int best_s = 0;
++	bool best_st = false;
++	bool tick_stopped, can_stop;
++	bool was_rejected = false;
++	int rej_s = 0;
++	int busy_cpus;
++
++	if (unlikely(state_count <= 1)) {
++		*stop_tick = false;
++		return 0;
++	}
++
++	latency_req = cpuidle_governor_latency_req(dev->cpu);
++	now_ns = local_clock();
++
++	/*
++	 * If d->in_idle is still set on select() entry, the previous
++	 * cpuidle_enter() returned < 0 (rejected by driver, e.g. mtk_lpm)
++	 * so cpuidle_reflect() was skipped. Back off that state per CPU and
++	 * step straight down so do_idle() sleeps instead of spinning.
++	 */
++	if (unlikely(d->in_idle)) {
++		rej_s = clamp_t(int, d->last_idx, 0, state_count - 1);
++		atomic_dec(&nap_nr_idle);
++		d->in_idle = false;
++		d->have_sample = false;
++		d->sample_ready = false;
++		d->stats.rejected++;
++		was_rejected = true;
++
++		if (rej_s > 0) {
++			u32 bo = d->rej_backoff_us[rej_s];
++
++			bo = bo ? min_t(u32, bo << 1, NAP_REJ_BACKOFF_MAX_US)
++				: NAP_REJ_BACKOFF_MIN_US;
++			d->rej_backoff_us[rej_s] = bo;
++			d->rej_until_ns[rej_s] = now_ns +
++						 (u64)bo * NSEC_PER_USEC;
++		}
++	}
++
++	if (unlikely(READ_ONCE(d->reset_pending))) {
++		d->w = nap_pretrained_weights;
++		d->lambda_q8 = NAP_LAMBDA_INIT_Q8;
++		d->avoid_ewma_ns = 0;
++		d->cycle_ewma_ns = 0;
++		d->have_sample = false;
++		d->sample_ready = false;
++		memset(d->rej_until_ns, 0, sizeof(d->rej_until_ns));
++		memset(d->rej_backoff_us, 0, sizeof(d->rej_backoff_us));
++		WRITE_ONCE(d->reset_pending, false);
++	}
++
++	if (unlikely(d->power_gen != atomic_read(&nap_power_gen)))
++		nap_refresh_state_model(d, drv);
++
++	/* Defer SGD + budget update from previous wakeup to here (zero wake latency) */
++	if (d->have_sample && d->sample_ready)
++		nap_process_prev_sample(d, drv, dev, state_count, latency_req);
++
++	timer_ns = (u64)max_t(s64, ktime_to_ns(tick_nohz_get_sleep_length(&delta_tick)), 0);
++	delta_tick_ns = (u64)max_t(s64, ktime_to_ns(delta_tick), 0);
++	tick_stopped = tick_nohz_tick_stopped();
++
++	/* Fast step-down on immediate driver rejection: avoid NN spin loop */
++	if (unlikely(was_rejected)) {
++		int cand = 0;
++		bool st;
++
++		if (rej_s > 0)
++			cand = nap_find_shallower_state(d, drv, dev, rej_s,
++							timer_ns, latency_req,
++							now_ns);
++		st = tick_stopped ||
++		     (cand > 0 && timer_ns >= TICK_NSEC &&
++		      !(drv->states[cand].flags & CPUIDLE_FLAG_POLLING) &&
++		      d->eff_res_ns[cand] >= TICK_NSEC / 2);
++		if (!st && cand > 0 &&
++		    (u64)max_t(s64, drv->states[cand].target_residency_ns, 0) > delta_tick_ns)
++			cand = nap_find_shallower_state(d, drv, dev, cand,
++							delta_tick_ns,
++							latency_req, now_ns);
++		if (cand == 0 && (drv->states[0].flags & CPUIDLE_FLAG_POLLING)) {
++			u64 cap = max_t(u64, timer_ns, 1000ULL);
++
++			dev->poll_limit_ns = clamp_t(u64, timer_ns + 1000ULL,
++						     1000ULL, cap);
++		}
++
++		*stop_tick = st;
++		if (st && !tick_stopped)
++			d->stats.stop_ticks++;
++		d->enter_irqs = kstat_cpu_irqs_sum(dev->cpu);
++		d->last_timer_ns = timer_ns;
++		d->last_idx = cand;
++		d->last_stopped_tick = st;
++		d->have_sample = false;
++		d->sample_ready = false;
++		atomic_inc(&nap_nr_idle);
++		d->in_idle = true;
++		d->stats.selects++;
++		return cand;
++	}
++
++	/* Find shallowest enabled, non-backed-off state deeper than state 0 */
++	for (s = 1; s < state_count; s++) {
++		if (dev->states_usage[s].disable)
++			continue;
++		if (nap_is_sentinel_state(drv, s))
++			continue;
++		if (now_ns < d->rej_until_ns[s])
++			continue;
++		if (drv->states[s].exit_latency_ns > latency_req)
++			continue;
++		min_state = s;
++		break;
++	}
++
++	busy_ns = (d->last_exit_ns && now_ns > d->last_exit_ns) ?
++		  (now_ns - d->last_exit_ns) : 50000ULL;
++
++	d->enter_irqs = kstat_cpu_irqs_sum(dev->cpu);
++	d->last_timer_ns = timer_ns;
++	d->last_busy_ns = busy_ns;
++	atomic_inc(&nap_nr_idle);
++	d->in_idle = true;
++	d->stats.selects++;
++
++	/* Fast-path short-circuit when no deeper state can break even */
++	if (!min_state ||
++	    timer_ns < (u64)max_t(s64, drv->states[min_state].target_residency_ns, 0)) {
++		if (drv->states[0].flags & CPUIDLE_FLAG_POLLING) {
++			u64 cap = min_state ?
++				  (u64)max_t(s64, drv->states[min_state].target_residency_ns, 1000) :
++				  max_t(u64, timer_ns, 1000);
++			dev->poll_limit_ns = clamp_t(u64, timer_ns + 1000ULL, 1000ULL, cap);
++		}
++		*stop_tick = tick_stopped;
++		d->last_idx = 0;
++		d->last_stopped_tick = *stop_tick;
++		d->have_sample = false;
++		d->sample_ready = false;
++		d->stats.short_circuits++;
++		return 0;
++	}
++
++	/* 1. Encode 7 time features into 14 piecewise-linear knot weights */
++	{
++		u64 tf[NAP_N_TIME] = {
++			timer_ns, d->hist[0], d->hist[1], d->hist[2],
++			d->hist[3], d->hist[4], busy_ns,
++		};
++
++		aidx = 0;
++		for (t = 0; t < NAP_N_TIME; t++) {
++			s32 lv = nap_log2_q12(tf[t]);
++			s32 u = lv - (NAP_GRID_BASE << 12);
++			int lo;
++			s32 alpha;
++			int base = t * NAP_N_KNOTS;
++
++			if (t == 0)
++				log_timer = lv;
++			if (u <= 0) {
++				lo = 0;
++				alpha = 0;
++			} else if (u >= ((NAP_N_KNOTS - 1) << 12)) {
++				lo = NAP_N_KNOTS - 2;
++				alpha = NAP_Q12_ONE;
++			} else {
++				lo = u >> 12;
++				alpha = u & 0xFFF;
++			}
++			d->active_row[aidx] = (u8)(base + lo);
++			d->active_coef[aidx++] = (s16)(NAP_Q12_ONE - alpha);
++			d->active_row[aidx] = (u8)(base + lo + 1);
++			d->active_coef[aidx++] = (s16)alpha;
++		}
++	}
++
++	/* 2. Encode 4 dense features (standardized Q4.12, clamped to [-4, 4]) */
++	busy_cpus = max_t(int, 0, (int)num_online_cpus() - atomic_read(&nap_nr_idle));
++	log_tick = nap_log2_q12(TICK_NSEC);
++	{
++		s32 df[NAP_N_DENSE];
++
++		df[0] = (log_timer - log_tick) >> 2;
++		df[1] = (((busy_cpus << 12) - (2 << 12)) * 2) / 5;
++		df[2] = ((d->last_irq ? NAP_Q12_ONE : 0) - 2048) * 2;
++		df[3] = ((d->last_early ? NAP_Q12_ONE : 0) - 1638) * 2;
++
++		for (t = 0; t < NAP_N_DENSE; t++) {
++			df[t] = clamp_t(s32, df[t], -16384, 16384);
++			d->active_row[aidx] = (u8)(NAP_N_TIME * NAP_N_KNOTS + t);
++			d->active_coef[aidx++] = (s16)df[t];
++		}
++	}
++
++	/* 3. Forward pass: hidden layer (ReLU, Q4.12) */
++	for (j = 0; j < NAP_N_HID; j++) {
++		s64 acc = (s64)d->w.b1[j] * NAP_Q12_ONE;
++
++		for (k = 0; k < NAP_N_ACTIVE; k++)
++			acc += (s64)d->active_coef[k] *
++			       d->w.w1[d->active_row[k]][j];
++		acc >>= 12;
++		d->hid[j] = (s32)clamp_t(s64, acc, 0, 32767);
++	}
++
++	/* 4. Forward pass: 16-bin survival output S[0..15] in Q16 */
++	{
++		s32 prev_s = NAP_Q16_ONE;
++
++		for (o = 0; o < NAP_N_OUT; o++) {
++			s64 acc = (s64)d->w.b2[o] * NAP_Q12_ONE;
++			s32 p;
++
++			for (j = 0; j < NAP_N_HID; j++) {
++				if (d->hid[j] > 0)
++					acc += (s64)d->hid[j] * d->w.w2[j][o];
++			}
++			p = nap_sigmoid_q16((s32)(acc >> 8));
++			d->s_raw[o] = p;
++			if ((1ULL << (NAP_GRID_BASE + o)) > timer_ns)
++				p = 0;
++			if (p > prev_s)
++				p = prev_s;
++			S[o] = p;
++			prev_s = p;
++		}
++	}
++
++	/* 5. Convert survival curve into 17 interval probabilities (sum == 65536) */
++	pb[0] = NAP_Q16_ONE - S[0];
++	for (b = 1; b < NAP_N_OUT; b++)
++		pb[b] = S[b - 1] - S[b];
++	pb[NAP_N_OUT] = S[NAP_N_OUT - 1];
++
++	/* 6. O(bins + states) exact integration of expected E and expected L */
++	memset(prob_by_opt, 0, sizeof(prob_by_opt));
++	memset(wlat_by_opt, 0, sizeof(wlat_by_opt));
++	for (b = 0; b < NAP_N_BINS; b++) {
++		u32 p = (u32)pb[b];
++		u64 dur_ns;
++		int opt;
++		u64 opt_lat_us;
++
++		if (!p)
++			continue;
++		dur_ns = min_t(u64, nap_bin_rep_ns[b], timer_ns);
++		sum_t_q16 += (u64)p * (dur_ns >> 10);
++		opt = nap_oracle_state(d, drv, dev, state_count, dur_ns, latency_req);
++		opt_lat_us = (u64)max_t(s64, drv->states[opt].exit_latency_ns, 0) >> 10;
++		prob_by_opt[opt] += p;
++		wlat_by_opt[opt] += (u64)p * opt_lat_us;
++	}
++	E_t = sum_t_q16 >> 16;
++
++	can_stop = (timer_ns >= TICK_NSEC);
++	{
++		u32 p0 = READ_ONCE(nap_power_milli[0]);
++		u64 tick_stop_us = READ_ONCE(nap_tick_stop_cost_ns) >> 10;
++		u64 tick_wake_us = READ_ONCE(nap_tick_wake_cost_ns) >> 10;
++
++		for (s = 0; s < state_count; s++) {
++			u64 eff_res, lat_us, E, L, cost;
++			bool st;
++
++			if (dev->states_usage[s].disable ||
++			    nap_is_sentinel_state(drv, s) ||
++			    (s > 0 && now_ns < d->rej_until_ns[s]) ||
++			    drv->states[s].exit_latency_ns > latency_req) {
++				pref_prob += prob_by_opt[s];
++				pref_wlat += wlat_by_opt[s];
++				continue;
++			}
++			eff_res = d->eff_res_ns[s];
++			if (s > 0 && eff_res > timer_ns)
++				break;
++
++			lat_us = (u64)max_t(s64, drv->states[s].exit_latency_ns, 0) >> 10;
++			E = d->entry_energy_us[s] +
++			    (u64)READ_ONCE(nap_power_milli[s]) * E_t;
++			L = (pref_prob * lat_us > pref_wlat) ?
++			    ((pref_prob * lat_us - pref_wlat) >> 16) : 0;
++
++			pref_prob += prob_by_opt[s];
++			pref_wlat += wlat_by_opt[s];
++
++			st = tick_stopped ||
++			     (can_stop && !(drv->states[s].flags & CPUIDLE_FLAG_POLLING) &&
++			      (eff_res >= TICK_NSEC / 2 || S[11] > (NAP_Q16_ONE / 2)));
++			if (st && !tick_stopped) {
++				E += (u64)p0 * (tick_stop_us + tick_wake_us);
++				L += tick_wake_us;
++			}
++
++			cost = E + ((d->lambda_q8 * L) >> 8);
++			if (cost < best_cost) {
++				best_cost = cost;
++				best_s = s;
++				best_st = st;
++			}
++		}
++	}
++
++	/* Safety net: if keeping tick, ensure chosen state fits within delta_tick */
++	if (!best_st && best_s > 0 &&
++	    (u64)max_t(s64, drv->states[best_s].target_residency_ns, 0) > delta_tick_ns)
++		best_s = nap_find_shallower_state(d, drv, dev, best_s,
++						  delta_tick_ns, latency_req,
++						  now_ns);
++
++	*stop_tick = best_st;
++	if (best_st && !tick_stopped)
++		d->stats.stop_ticks++;
++	d->last_idx = best_s;
++	d->last_stopped_tick = best_st;
++	d->have_sample = true;
++	d->sample_ready = false;
++
++	return best_s;
++}
++
++static void nap_reflect(struct cpuidle_device *dev, int index)
++{
++	struct nap_cpu *d = this_cpu_ptr(&nap_cpus);
++	u64 measured_ns = dev->last_residency_ns;
++	unsigned long now_irqs = kstat_cpu_irqs_sum(dev->cpu);
++	int entered = clamp_t(int, index, 0, CPUIDLE_STATE_MAX - 1);
++	bool tick_trunc;
++	int i;
++
++	dev->last_state_idx = index;
++	d->last_exit_ns = local_clock();
++	if (d->in_idle) {
++		atomic_dec(&nap_nr_idle);
++		d->in_idle = false;
++	}
++	d->stats.state_entries[entered]++;
++
++	/* State succeeded: clear rejection backoff for entered and shallower states */
++	for (i = 1; i <= entered; i++) {
++		d->rej_backoff_us[i] = 0;
++		d->rej_until_ns[i] = 0;
++	}
++
++	tick_trunc = !d->last_stopped_tick && tick_nohz_idle_got_tick() &&
++		     d->last_timer_ns > TICK_NSEC;
++	if (dev->poll_time_limit) {
++		dev->poll_time_limit = false;
++		tick_trunc = true;
++	}
++
++	if (d->have_sample) {
++		d->sample_actual_ns = measured_ns;
++		d->sample_tick_trunc = tick_trunc;
++		d->sample_entered_idx = entered;
++		d->sample_ready = true;
++	}
++
++	for (i = 4; i > 0; i--)
++		d->hist[i] = d->hist[i - 1];
++	d->hist[0] = measured_ns;
++	d->last_irq = (now_irqs != d->enter_irqs);
++	d->last_early = !tick_trunc &&
++			(measured_ns < (d->last_timer_ns * 85) / 100);
++}
++
++static int nap_enable_device(struct cpuidle_driver *drv,
++			     struct cpuidle_device *dev)
++{
++	struct nap_cpu *d = per_cpu_ptr(&nap_cpus, dev->cpu);
++	int i;
++
++	if (d->in_idle) {
++		atomic_dec(&nap_nr_idle);
++		d->in_idle = false;
++	}
++
++	/* Preserve learned weights across hotplug/suspend once initialized */
++	if (!d->lambda_q8) {
++		d->w = nap_pretrained_weights;
++		d->lambda_q8 = NAP_LAMBDA_INIT_Q8;
++	}
++	for (i = 0; i < 5; i++)
++		if (!d->hist[i])
++			d->hist[i] = 200000ULL;
++	d->last_exit_ns = local_clock();
++	d->last_busy_ns = 50000ULL;
++	d->have_sample = false;
++	d->sample_ready = false;
++	memset(d->rej_until_ns, 0, sizeof(d->rej_until_ns));
++	memset(d->rej_backoff_us, 0, sizeof(d->rej_backoff_us));
++	nap_refresh_state_model(d, drv);
++
++	return 0;
++}
++
++static void nap_disable_device(struct cpuidle_driver *drv,
++			       struct cpuidle_device *dev)
++{
++	struct nap_cpu *d = per_cpu_ptr(&nap_cpus, dev->cpu);
++
++	if (d->in_idle) {
++		atomic_dec(&nap_nr_idle);
++		d->in_idle = false;
++	}
++	d->have_sample = false;
++	d->sample_ready = false;
++}
++
++/* ==================== Boot math self-test ==================== */
++
++static int __init nap_selftest(void)
++{
++	int fails = 0;
++	s32 prev, v;
++	u64 val;
++	int i;
++
++	if (nap_log2_q12(1ULL << 20) != (20 << 12))
++		fails++;
++	if (nap_sigmoid_q16(0) != (NAP_Q16_ONE / 2))
++		fails++;
++	if (nap_sigmoid_q16(-(8 << 16)) > 100 ||
++	    nap_sigmoid_q16(8 << 16) < NAP_Q16_ONE - 100)
++		fails++;
++
++	prev = -1;
++	for (i = -800; i <= 800; i += 8) {
++		v = nap_sigmoid_q16((s32)(((s64)i * NAP_Q16_ONE) / 100));
++		if (v < prev) {
++			fails++;
++			break;
++		}
++		prev = v;
++	}
++
++	prev = 0;
++	for (val = 1; val < (1ULL << 40); val <<= 1) {
++		v = nap_log2_q12(val | (val >> 2));
++		if (v < prev) {
++			fails++;
++			break;
++		}
++		prev = v;
++	}
++
++	if (fails)
++		pr_err("nap: fixed-point math selftest failed (%d errors)\n", fails);
++	return fails;
++}
++
++/* ==================== Sysfs interface (/sys/devices/system/cpu/nap/) ==================== */
++
++static ssize_t version_show(struct kobject *kobj, struct kobj_attribute *attr,
++			    char *buf)
++{
++	return sysfs_emit(buf, "%s\n", NAP_VERSION);
++}
++
++static ssize_t backend_show(struct kobject *kobj, struct kobj_attribute *attr,
++			    char *buf)
++{
++	return sysfs_emit(buf, "fixed-point-q12\n");
++}
++
++static ssize_t stats_show(struct kobject *kobj, struct kobj_attribute *attr,
++			  char *buf)
++{
++	u64 selects = 0, shorts = 0, rejected = 0, overshoots = 0;
++	u64 avoids = 0, learns = 0, stop_ticks = 0, lam_sum = 0;
++	u64 entries[CPUIDLE_STATE_MAX] = { 0 };
++	int cpu, ncpus = 0, s, len = 0;
++
++	for_each_online_cpu(cpu) {
++		struct nap_cpu *d = &per_cpu(nap_cpus, cpu);
++
++		selects += READ_ONCE(d->stats.selects);
++		shorts += READ_ONCE(d->stats.short_circuits);
++		rejected += READ_ONCE(d->stats.rejected);
++		overshoots += READ_ONCE(d->stats.overshoots);
++		avoids += READ_ONCE(d->stats.avoids_ns);
++		learns += READ_ONCE(d->stats.learns);
++		stop_ticks += READ_ONCE(d->stats.stop_ticks);
++		lam_sum += READ_ONCE(d->lambda_q8) >> 8;
++		for (s = 0; s < CPUIDLE_STATE_MAX; s++)
++			entries[s] += READ_ONCE(d->stats.state_entries[s]);
++		ncpus++;
++	}
++
++	len += sysfs_emit_at(buf, len, "selects: %llu\n", selects);
++	len += sysfs_emit_at(buf, len, "short_circuits: %llu\n", shorts);
++	len += sysfs_emit_at(buf, len, "rejected_count: %llu\n", rejected);
++	len += sysfs_emit_at(buf, len, "overshoot_count: %llu\n", overshoots);
++	{
++		u64 completed = (selects > rejected) ? (selects - rejected) : 0;
++
++		len += sysfs_emit_at(buf, len, "overshoot_rate_permil: %llu\n",
++				     completed ? div64_u64(overshoots * 1000ULL, completed) : 0);
++		len += sysfs_emit_at(buf, len, "avg_avoid_lat_ns: %llu\n",
++				     completed ? div64_u64(avoids, completed) : 0);
++	}
++	len += sysfs_emit_at(buf, len, "learn_count: %llu\n", learns);
++	len += sysfs_emit_at(buf, len, "stop_tick_count: %llu\n", stop_ticks);
++	len += sysfs_emit_at(buf, len, "avg_lambda: %llu\n",
++			     ncpus ? div64_u64(lam_sum, ncpus) : 0);
++	len += sysfs_emit_at(buf, len, "state_entries:");
++	for (s = 0; s < CPUIDLE_STATE_MAX; s++)
++		len += sysfs_emit_at(buf, len, " %llu", entries[s]);
++	len += sysfs_emit_at(buf, len, "\n");
++
++	return len;
++}
++
++static ssize_t budget_ppm_show(struct kobject *kobj,
++			       struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", READ_ONCE(nap_budget_ppm));
++}
++
++static ssize_t budget_ppm_store(struct kobject *kobj,
++				struct kobj_attribute *attr,
++				const char *buf, size_t count)
++{
++	unsigned int val;
++
++	if (kstrtouint(buf, 10, &val) || val < 100 || val > 100000)
++		return -EINVAL;
++	WRITE_ONCE(nap_budget_ppm, val);
++	return count;
++}
++
++static ssize_t learning_rate_show(struct kobject *kobj,
++				  struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", READ_ONCE(nap_learning_rate));
++}
++
++static ssize_t learning_rate_store(struct kobject *kobj,
++				   struct kobj_attribute *attr,
++				   const char *buf, size_t count)
++{
++	unsigned int val;
++
++	if (kstrtouint(buf, 10, &val) || val < 1 || val > 200)
++		return -EINVAL;
++	WRITE_ONCE(nap_learning_rate, val);
++	return count;
++}
++
++static ssize_t learn_show(struct kobject *kobj, struct kobj_attribute *attr,
++			  char *buf)
++{
++	return sysfs_emit(buf, "%u\n", READ_ONCE(nap_learn_enabled));
++}
++
++static ssize_t learn_store(struct kobject *kobj, struct kobj_attribute *attr,
++			   const char *buf, size_t count)
++{
++	unsigned int val;
++
++	if (kstrtouint(buf, 10, &val) || val > 1)
++		return -EINVAL;
++	WRITE_ONCE(nap_learn_enabled, val);
++	return count;
++}
++
++static ssize_t tick_stop_cost_ns_show(struct kobject *kobj,
++				      struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", READ_ONCE(nap_tick_stop_cost_ns));
++}
++
++static ssize_t tick_stop_cost_ns_store(struct kobject *kobj,
++				       struct kobj_attribute *attr,
++				       const char *buf, size_t count)
++{
++	unsigned int val;
++
++	if (kstrtouint(buf, 10, &val) || val > 100000)
++		return -EINVAL;
++	WRITE_ONCE(nap_tick_stop_cost_ns, val);
++	return count;
++}
++
++static ssize_t tick_wake_cost_ns_show(struct kobject *kobj,
++				      struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", READ_ONCE(nap_tick_wake_cost_ns));
++}
++
++static ssize_t tick_wake_cost_ns_store(struct kobject *kobj,
++				       struct kobj_attribute *attr,
++				       const char *buf, size_t count)
++{
++	unsigned int val;
++
++	if (kstrtouint(buf, 10, &val) || val > 100000)
++		return -EINVAL;
++	WRITE_ONCE(nap_tick_wake_cost_ns, val);
++	return count;
++}
++
++static ssize_t power_milli_show(struct kobject *kobj,
++				struct kobj_attribute *attr, char *buf)
++{
++	int s, len = 0;
++
++	for (s = 0; s < CPUIDLE_STATE_MAX; s++)
++		len += sysfs_emit_at(buf, len, "%s%u", s ? "," : "",
++				     READ_ONCE(nap_power_milli[s]));
++	len += sysfs_emit_at(buf, len, "\n");
++	return len;
++}
++
++static ssize_t power_milli_store(struct kobject *kobj,
++				 struct kobj_attribute *attr,
++				 const char *buf, size_t count)
++{
++	unsigned int tmp[CPUIDLE_STATE_MAX];
++	char *dup, *cur, *tok;
++	int n = 0, s;
++
++	dup = kstrndup(buf, min_t(size_t, count, 128), GFP_KERNEL);
++	if (!dup)
++		return -ENOMEM;
++
++	cur = strim(dup);
++	while ((tok = strsep(&cur, ",")) != NULL) {
++		if (n >= CPUIDLE_STATE_MAX ||
++		    kstrtouint(strim(tok), 10, &tmp[n]) ||
++		    tmp[n] > 100000) {
++			kfree(dup);
++			return -EINVAL;
++		}
++		n++;
++	}
++	kfree(dup);
++	if (n == 0)
++		return -EINVAL;
++
++	for (s = 0; s < n; s++)
++		WRITE_ONCE(nap_power_milli[s], tmp[s]);
++	atomic_inc(&nap_power_gen);
++	return count;
++}
++
++static ssize_t reset_weights_store(struct kobject *kobj,
++				   struct kobj_attribute *attr,
++				   const char *buf, size_t count)
++{
++	cpumask_var_t mask;
++	int cpu;
++
++	if (sysfs_streq(buf, "all")) {
++		for_each_possible_cpu(cpu)
++			WRITE_ONCE(per_cpu(nap_cpus, cpu).reset_pending, true);
++		return count;
++	}
++
++	if (!alloc_cpumask_var(&mask, GFP_KERNEL))
++		return -ENOMEM;
++	if (cpulist_parse(buf, mask)) {
++		free_cpumask_var(mask);
++		return -EINVAL;
++	}
++	for_each_cpu_and(cpu, mask, cpu_possible_mask)
++		WRITE_ONCE(per_cpu(nap_cpus, cpu).reset_pending, true);
++	free_cpumask_var(mask);
++	return count;
++}
++
++static ssize_t reset_stats_store(struct kobject *kobj,
++				 struct kobj_attribute *attr,
++				 const char *buf, size_t count)
++{
++	int cpu;
++
++	for_each_possible_cpu(cpu)
++		memset(&per_cpu(nap_cpus, cpu).stats, 0,
++		       sizeof(struct nap_stats));
++	return count;
++}
++
++static struct kobj_attribute version_attr           = __ATTR_RO(version);
++static struct kobj_attribute backend_attr           = __ATTR_RO(backend);
++static struct kobj_attribute stats_attr             = __ATTR_RO(stats);
++static struct kobj_attribute budget_ppm_attr        = __ATTR_RW(budget_ppm);
++static struct kobj_attribute learning_rate_attr     = __ATTR_RW(learning_rate);
++static struct kobj_attribute learn_attr             = __ATTR_RW(learn);
++static struct kobj_attribute tick_stop_cost_ns_attr = __ATTR_RW(tick_stop_cost_ns);
++static struct kobj_attribute tick_wake_cost_ns_attr = __ATTR_RW(tick_wake_cost_ns);
++static struct kobj_attribute power_milli_attr       = __ATTR_RW(power_milli);
++static struct kobj_attribute reset_weights_attr     = __ATTR_WO(reset_weights);
++static struct kobj_attribute reset_stats_attr       = __ATTR_WO(reset_stats);
++
++static struct attribute *nap_attrs[] = {
++	&version_attr.attr,
++	&backend_attr.attr,
++	&stats_attr.attr,
++	&budget_ppm_attr.attr,
++	&learning_rate_attr.attr,
++	&learn_attr.attr,
++	&tick_stop_cost_ns_attr.attr,
++	&tick_wake_cost_ns_attr.attr,
++	&power_milli_attr.attr,
++	&reset_weights_attr.attr,
++	&reset_stats_attr.attr,
++	NULL,
++};
++
++static const struct attribute_group nap_attr_group = {
++	.attrs = nap_attrs,
++};
++
++static struct kobject *nap_kobj;
++
++static void __init nap_sysfs_init(void)
++{
++	struct device *dev_root = bus_get_dev_root(&cpu_subsys);
++
++	if (!dev_root)
++		return;
++
++	nap_kobj = kobject_create_and_add("nap", &dev_root->kobj);
++	put_device(dev_root);
++	if (!nap_kobj)
++		return;
++
++	if (sysfs_create_group(nap_kobj, &nap_attr_group)) {
++		kobject_put(nap_kobj);
++		nap_kobj = NULL;
++	}
++}
++
++static struct cpuidle_governor nap_governor = {
++	.name		= "nap",
++	.rating		= NAP_RATING,
++	.enable		= nap_enable_device,
++	.disable	= nap_disable_device,
++	.select		= nap_select,
++	.reflect	= nap_reflect,
++};
++
++static int __init nap_governor_init(void)
++{
++	int ret;
++
++	if (nap_selftest())
++		return -EINVAL;
++
++	nap_sysfs_init();
++	ret = cpuidle_register_governor(&nap_governor);
++	if (ret) {
++		pr_err("nap: failed to register governor: %d\n", ret);
++		return ret;
++	}
++
++	pr_info("nap: fixed-point v%s cpuidle governor registered (rating=%u)\n",
++		NAP_VERSION, NAP_RATING);
++	return 0;
++}
++postcore_initcall(nap_governor_init);
+diff --git a/drivers/cpuidle/governors/nap/nap.h b/drivers/cpuidle/governors/nap/nap.h
+new file mode 100644
+index 0000000..15b55c5
+--- /dev/null
++++ b/drivers/cpuidle/governors/nap/nap.h
+@@ -0,0 +1,98 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * nap.h - Fixed-point Neural Adaptive Predictor (NAP) cpuidle governor
++ *
++ * Clean-room integer fixed-point implementation of the survival-distribution
++ * NAP architecture (11 features, 16-knot piecewise-linear time embeddings,
++ * 16-unit ReLU hidden layer, 16-bin octave survival head, E + lambda * L
++ * cost-minimizing decision, per-CPU latency budget controller, and masked
++ * cross-entropy online SGD).
++ *
++ * Uses Q4.12 signed 16-bit weights (~4.2 KB per CPU) and 64-bit integer
++ * accumulation with zero floating-point or SIMD instructions, making it
++ * safe inside ARM64 do_idle()/cpuidle_select() with local IRQs disabled.
++ */
++#ifndef _CPUIDLE_NAP_H
++#define _CPUIDLE_NAP_H
++
++#include <linux/cpuidle.h>
++#include <linux/types.h>
++
++#define NAP_N_TIME		7	/* timer, 5 idle lengths, last busy */
++#define NAP_N_DENSE		4	/* timer/tick, busy CPUs, irq, early */
++#define NAP_N_KNOTS		16	/* 2^9 .. 2^24 ns (512 ns .. 16.8 ms) */
++#define NAP_N_ROWS		(NAP_N_TIME * NAP_N_KNOTS + NAP_N_DENSE)
++#define NAP_N_ACTIVE		(NAP_N_TIME * 2 + NAP_N_DENSE)
++#define NAP_N_HID		16
++#define NAP_N_OUT		16
++#define NAP_N_BINS		(NAP_N_OUT + 1)
++#define NAP_GRID_BASE		9	/* 2^9 = 512 ns */
++#define NAP_Q12_ONE		4096
++#define NAP_Q16_ONE		65536
++#define NAP_WEIGHT_MAX		32000	/* ~7.81 in Q4.12 */
++
++struct nap_weights {
++	s16 w1[NAP_N_ROWS][NAP_N_HID];
++	s16 b1[NAP_N_HID];
++	s16 w2[NAP_N_HID][NAP_N_OUT];
++	s16 b2[NAP_N_OUT];
++};
++
++struct nap_stats {
++	u64 selects;
++	u64 short_circuits;
++	u64 rejected;
++	u64 overshoots;
++	u64 avoids_ns;
++	u64 learns;
++	u64 stop_ticks;
++	u64 state_entries[CPUIDLE_STATE_MAX];
++};
++
++struct nap_cpu {
++	struct nap_weights w;
++
++	/* Recent idle/busy telemetry */
++	u64 hist[5];
++	u64 last_exit_ns;
++	u64 last_busy_ns;
++	u64 last_timer_ns;
++	unsigned long enter_irqs;
++	bool last_irq;
++	bool last_early;
++	bool in_idle;
++
++	/* Pending sample handed from reflect() to the next select() */
++	bool have_sample;
++	bool sample_ready;
++	bool sample_tick_trunc;
++	u64 sample_actual_ns;
++	int last_idx;
++	int sample_entered_idx;
++	bool last_stopped_tick;
++
++	/* Cached forward-pass activations for deferred online SGD */
++	u8 active_row[NAP_N_ACTIVE];
++	s16 active_coef[NAP_N_ACTIVE];
++	s32 hid[NAP_N_HID];
++	s32 s_raw[NAP_N_OUT];
++
++	/* Cached state model (effective residency + cumulative break-even energy) */
++	u64 eff_res_ns[CPUIDLE_STATE_MAX];
++	u64 entry_energy_us[CPUIDLE_STATE_MAX];
++	int power_gen;
++
++	/* Per-state driver-rejection backoff (handles drivers like mtk_lpm) */
++	u64 rej_until_ns[CPUIDLE_STATE_MAX];
++	u32 rej_backoff_us[CPUIDLE_STATE_MAX];
++
++	/* Per-CPU closed-loop latency budget controller */
++	u64 avoid_ewma_ns;
++	u64 cycle_ewma_ns;
++	u64 lambda_q8;
++
++	bool reset_pending;
++	struct nap_stats stats;
++};
++
++#endif /* _CPUIDLE_NAP_H */
+diff --git a/drivers/cpuidle/governors/nap/nap_weights.h b/drivers/cpuidle/governors/nap/nap_weights.h
+new file mode 100644
+index 0000000..12bfa1e
+--- /dev/null
++++ b/drivers/cpuidle/governors/nap/nap_weights.h
+@@ -0,0 +1,186 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Pretrained Q4.12 fixed-point prior weights and exact 257-entry
++ * Q16 sigmoid lookup table for the ARM64 fixed-point NAP governor.
++ */
++#ifndef _CPUIDLE_NAP_WEIGHTS_H
++#define _CPUIDLE_NAP_WEIGHTS_H
++
++static const s32 nap_sigmoid_lut[257] = {
++	22, 23, 25, 27, 28, 30, 32, 34,
++	36, 39, 41, 44, 47, 50, 53, 56,
++	60, 64, 68, 72, 77, 82, 87, 92,
++	98, 105, 111, 119, 126, 134, 143, 152,
++	162, 172, 184, 195, 208, 221, 236, 251,
++	267, 284, 302, 321, 342, 364, 387, 412,
++	439, 467, 497, 528, 562, 598, 636, 677,
++	720, 766, 815, 867, 922, 980, 1042, 1109,
++	1179, 1253, 1333, 1417, 1506, 1601, 1701, 1808,
++	1921, 2041, 2168, 2303, 2446, 2598, 2758, 2928,
++	3108, 3298, 3500, 3713, 3938, 4176, 4427, 4692,
++	4971, 5266, 5577, 5904, 6249, 6611, 6992, 7392,
++	7812, 8252, 8714, 9197, 9702, 10230, 10782, 11357,
++	11955, 12579, 13226, 13898, 14595, 15316, 16062, 16832,
++	17625, 18442, 19282, 20143, 21025, 21928, 22849, 23788,
++	24743, 25712, 26695, 27689, 28693, 29705, 30723, 31744,
++	32768, 33792, 34813, 35831, 36843, 37847, 38841, 39824,
++	40793, 41748, 42687, 43608, 44511, 45393, 46254, 47094,
++	47911, 48704, 49474, 50220, 50941, 51638, 52310, 52957,
++	53581, 54179, 54754, 55306, 55834, 56339, 56822, 57284,
++	57724, 58144, 58544, 58925, 59287, 59632, 59959, 60270,
++	60565, 60844, 61109, 61360, 61598, 61823, 62036, 62238,
++	62428, 62608, 62778, 62938, 63090, 63233, 63368, 63495,
++	63615, 63728, 63835, 63935, 64030, 64119, 64203, 64283,
++	64357, 64427, 64494, 64556, 64614, 64669, 64721, 64770,
++	64816, 64859, 64900, 64938, 64974, 65008, 65039, 65069,
++	65097, 65124, 65149, 65172, 65194, 65215, 65234, 65252,
++	65269, 65285, 65300, 65315, 65328, 65341, 65352, 65364,
++	65374, 65384, 65393, 65402, 65410, 65417, 65425, 65431,
++	65438, 65444, 65449, 65454, 65459, 65464, 65468, 65472,
++	65476, 65480, 65483, 65486, 65489, 65492, 65495, 65497,
++	65500, 65502, 65504, 65506, 65508, 65509, 65511, 65513,
++	65514,
++};
++
++static const struct nap_weights nap_pretrained_weights = {
++	.w1 = {
++		{ 415, -258, -639, 192, 132, -89, -80, 68, 444, -500, 537, 179, 671, -387, -888, -316 },
++		{ 15, 102, -761, -777, 420, -755, 38, -58, 324, 709, -221, 887, -30, 82, -508, -281 },
++		{ -467, 686, -35, 575, 582, -1106, -203, 48, -614, -146, 410, 578, 20, 243, -507, -537 },
++		{ 57, 277, -939, -626, 850, 125, 111, 454, -439, -510, -723, 1312, -430, -56, -1151, -507 },
++		{ 44, -674, -125, 566, -518, 178, -296, 494, 521, 400, -473, 16, -36, -792, -273, -155 },
++		{ -718, 683, 267, 493, 37, -314, 630, -115, -451, -201, -717, -268, -182, -139, -121, 640 },
++		{ -1757, -1919, -439, 1642, -933, -739, 837, -2113, -993, -4076, -1681, 982, -167, 8900, -1947, -3408 },
++		{ -3308, -3195, -2747, 3274, -449, -3420, 2313, -5557, -610, -1359, -5457, 3814, 888, 6491, -5519, -12324 },
++		{ -2143, 786, -2268, 2331, -1091, -4370, -497, 3410, -818, 9589, -1850, 1271, -697, -5748, 921, -4893 },
++		{ -1856, 1826, -1900, 1634, 923, -1963, -2245, 4596, 698, 5814, -3469, -2710, -736, -3246, 4348, 7391 },
++		{ -317, 2852, -1148, 1171, -830, -1917, -3177, -246, -851, 1217, -3346, -6081, -1023, -1101, 2105, 12733 },
++		{ -618, 990, -616, -3883, 544, -3780, -3003, 2137, -1878, 1166, 1735, -5432, -3331, -3987, -4234, 13475 },
++		{ -2643, -451, -1423, -665, -4446, -813, -6800, 11314, 1238, -1736, 10364, -6492, -3870, -2072, -7674, 9477 },
++		{ 5679, -516, 7746, 1831, 339, 4643, -4014, 629, 1434, -5110, 11367, -12661, 2753, -380, -1313, -537 },
++		{ 2129, 1404, 1549, -577, 597, 1576, 2249, -10268, -4512, -2841, 806, 3854, 1102, -3035, 3542, -12364 },
++		{ -1515, -1816, -6364, -3005, -1587, -1311, 2995, 2329, -1060, -1699, -11837, 7369, -1206, 1332, 4181, -6658 },
++		{ -6, -314, 763, -174, 258, 624, -358, -497, 174, -324, 293, -225, 908, -652, 455, 154 },
++		{ -235, -223, -160, 374, -574, 15, 634, 368, -507, 482, 60, -113, -35, 77, 182, -119 },
++		{ -746, 245, -1127, 523, -193, 291, -228, 159, -87, 179, 332, -442, 124, 346, -339, -36 },
++		{ 513, -737, 1621, -136, -712, 543, -2515, 820, -212, 317, 872, -859, -566, -682, -303, 82 },
++		{ -156, -755, 167, 753, -1705, -1399, -338, 362, -919, 1365, -434, -528, -344, 1000, -310, -320 },
++		{ -599, -2402, -4436, -516, -1789, -6559, -9, -495, -1395, 106, -82, 1574, 1881, 3210, -3084, 576 },
++		{ -845, -1579, -7356, 268, -3266, -2023, 870, -1764, 25, -1381, 2573, 6279, 1086, 2442, -260, 1120 },
++		{ 1643, 2753, -2532, 4844, 1096, -599, 1539, -661, 1411, -713, -93, 5455, -5824, -567, -7, 22 },
++		{ 5392, 3279, -3866, 3334, 556, -2424, 4895, -306, 735, -1045, -264, 1713, -7103, -731, -147, -142 },
++		{ -2996, 2192, 1742, -867, -4794, -149, -3491, -96, 6984, 52, 209, -2068, -2438, -489, -176, 36 },
++		{ -5036, -4322, 3429, -1065, 1101, 5596, -7433, 208, -5118, 1993, 1328, -5657, -2943, -377, 1035, 1756 },
++		{ -1849, -1281, 2342, -6, 7017, -2059, -4669, -942, -5330, 2042, 1684, -3677, -2918, -1513, -3927, 2268 },
++		{ -2631, -848, 5909, 76, -3332, -759, -1054, 57, -1670, 175, 456, -4415, 4036, -2460, 353, 326 },
++		{ -1687, -494, -1543, -1872, 621, 1933, -212, 459, -117, -821, -1001, -5581, 2698, -4841, 3482, -986 },
++		{ 1989, 838, -2936, -2350, -502, -1297, 2415, -450, -1634, 177, -1222, -6419, 2307, -724, 868, 121 },
++		{ -3691, -2273, -2885, -2339, -2353, 439, 332, 272, -2486, -100, -688, -4705, 2115, 73, 3179, -1127 },
++		{ 423, -652, 67, -1319, 169, -447, 286, -216, 318, 390, 187, 554, -407, -839, -58, 912 },
++		{ 506, -28, 441, 262, 969, -308, 48, -535, -1337, -451, 544, 257, 906, 660, 143, -442 },
++		{ -85, -203, 296, 373, -203, 112, 399, -695, -542, -288, 217, 13, 403, 192, -543, 444 },
++		{ 711, -716, 583, 708, -419, -308, 87, -30, -772, 641, -584, -486, -793, 57, 230, 746 },
++		{ 12, 248, -312, -565, -473, -810, -32, -767, -599, 442, -995, 93, -626, 1181, -843, -383 },
++		{ -956, -1566, -1151, -593, -1351, -2893, -1698, -1323, 427, -75, -617, -126, -462, 1748, -2836, -1527 },
++		{ -3269, -4565, -1349, 3175, -805, 1749, -4106, -109, 341, 972, 1681, 2542, -124, 2223, -959, 269 },
++		{ 557, 1148, -2028, 2437, 1843, 3193, 264, -188, 785, -2050, 895, 2038, -3356, -520, 234, 507 },
++		{ 3636, 1679, -1854, 1155, 653, 1447, 1123, -197, 1136, 862, -777, 1142, -4169, -1256, 136, 1153 },
++		{ -1836, 1236, -2026, -2281, 866, 656, -2335, 416, 4167, -446, 620, -4213, 2257, -1821, 1432, -319 },
++		{ -3346, 1956, 129, -1749, 349, -4786, 2904, 90, -2689, 586, 247, -4366, 4881, 162, 2478, -21 },
++		{ -2315, 1719, 975, -333, 3862, -4607, -4163, -1114, -1291, 1106, 526, -5992, -982, -331, -1736, 2358 },
++		{ -637, -437, 4645, 4241, -3456, 2414, -224, -1444, -354, -123, 788, -4842, -4993, -2125, -2614, -565 },
++		{ -698, 701, -508, 2381, -3017, 4845, -217, -156, -1797, 86, -464, -3395, -4625, -1413, 2035, 805 },
++		{ 6198, 1177, -3250, -4705, -745, -2028, 2186, -97, -2195, 811, 452, 3637, 3542, -1758, 607, 259 },
++		{ -5759, -5919, -1123, -3994, -2811, -10569, -2122, 488, -5645, -290, -144, -209, 1170, -1682, 3477, -653 },
++		{ 697, -407, 152, 343, -1092, -728, 285, -818, -348, -129, 66, 368, -149, 495, 116, 112 },
++		{ 154, 255, 164, 631, 614, -211, -356, 195, 137, -54, 160, 33, -521, 21, -188, 224 },
++		{ 235, -364, 438, -178, 207, 220, 849, -199, -61, -414, 715, -214, 27, -139, 584, 707 },
++		{ 126, 18, -496, 704, -824, -197, -602, 82, 444, 180, -238, 210, 167, -45, 404, 34 },
++		{ -70, 34, 1166, 1225, -833, -1062, -305, -256, -1280, 306, 1088, 104, -21, 1750, -592, -334 },
++		{ -724, -1446, -1500, -700, -1355, 1251, -3263, 84, -236, 480, 107, -456, -244, 1061, -2534, 394 },
++		{ -3120, -2209, -88, 1372, -1987, 6846, -6134, -1573, -225, 1987, 49, 1693, -3108, 2897, -518, -130 },
++		{ -2751, 564, -78, 2231, 1779, 5772, -1604, -909, 2770, 212, 353, 57, -546, -652, 1155, -164 },
++		{ 1151, 1600, 0, 812, -268, 3952, 980, -37, 1739, -399, 510, -2088, -511, -2423, 778, 1798 },
++		{ 664, 1915, -2286, 45, 1397, -3488, -1264, 278, 4124, -513, 132, -3166, -2383, -1691, 1479, -1200 },
++		{ -2014, 1458, -1770, 1035, -654, -7517, 2895, -340, -3040, -3138, -1088, -1442, -3468, -2241, 1409, -255 },
++		{ -1952, 2024, -461, -718, 4061, -5080, -5819, -553, 339, 1363, 168, -8937, -3059, -344, -2024, 1882 },
++		{ -1910, -26, 2976, -1247, -2755, -8608, 6505, -1049, -2311, -54, 1013, -1975, 7190, -819, -3456, -345 },
++		{ 5329, 573, -2351, 2128, -3827, -2592, 3228, 175, -2120, -47, -577, -2418, 7336, -2383, -328, -874 },
++		{ 2552, 980, -2896, -910, -1844, 2303, 839, 430, -3486, 254, -993, 4442, -5358, -288, 1932, 1020 },
++		{ -3664, -6558, -1066, -1479, -2128, -7302, -4523, 292, -6217, 180, 87, 1148, -2986, -1431, 2287, -453 },
++		{ -1027, 566, 242, 408, -101, -213, 97, 201, 679, -423, 138, -504, -305, 106, 457, -827 },
++		{ -323, -58, -565, 568, 242, -369, 407, 605, 287, 200, -1189, -451, -14, 72, 618, 542 },
++		{ -364, 55, 922, 18, 1162, 280, -118, -242, 257, 149, -641, -158, 304, -530, 361, 686 },
++		{ -664, -363, -501, -142, 194, 93, -1467, 739, 761, 184, 153, 1194, -313, 974, -371, -66 },
++		{ -1028, -387, 2254, 1533, 114, -1220, -1291, -242, 1624, 1246, -1463, -1545, 257, -636, -1743, -1987 },
++		{ -385, -2937, -1725, 996, -967, -31, -200, -782, 295, 1235, -679, -187, 1049, 914, -2330, 724 },
++		{ -4439, -3875, -3408, 408, -1931, 5245, 653, -1974, -1754, -700, 582, -842, 5959, 1608, -2666, -81 },
++		{ 887, 935, -1012, 1668, -3785, 2950, 1677, -1306, -3780, -217, -32, -1172, 3849, -759, -1204, -467 },
++		{ 2936, 1986, -1506, 786, -2181, 3519, 3591, -92, -3833, 704, -688, -3438, 2303, -3965, -130, 241 },
++		{ -2112, 1645, -2768, -127, 1169, 618, -2352, -71, 2153, -265, -714, -5238, -930, -119, 908, -593 },
++		{ -3567, 1918, -206, 1425, -117, -3404, 873, 428, -1896, -518, -365, -2305, -2215, -2306, 1668, 98 },
++		{ -1617, 2741, 1091, -697, 3354, -3342, -3459, -42, 1941, 370, 1473, -4350, -3131, 458, -1930, 1870 },
++		{ -2086, -3246, 4102, 51, 1575, -4998, -4383, -283, 2135, 949, 172, 3789, -2481, -18, -530, 1690 },
++		{ 2074, 974, -1477, 258, 4172, -3219, -2097, 556, 1974, -858, -222, 4954, -4458, 670, 2888, 1741 },
++		{ 5072, 1631, -1644, -2196, -3090, 123, 3515, -130, -3739, 626, -133, 744, -4214, 503, 1099, -1028 },
++		{ -4688, -3727, -627, -3521, -3084, -8390, -6264, 571, -3312, -237, -277, -393, -5375, 1631, 3061, 638 },
++		{ 81, 548, 107, 421, 124, -814, 223, 287, 327, -210, -48, -42, -759, -673, 218, 450 },
++		{ 180, 59, 32, 448, -84, 412, -223, 45, -757, 529, -317, -128, -327, 263, -303, -72 },
++		{ -29, -270, -87, -257, 309, 388, 511, -330, 225, -552, 59, -860, 148, 262, -163, -433 },
++		{ 539, -509, 1664, -712, -17, -1235, 74, 1075, 138, 37, 809, -948, -810, 195, -1019, -445 },
++		{ 1100, -881, 489, 742, 415, 376, -357, -190, 354, -173, 595, 82, 193, 1064, -95, 346 },
++		{ -78, -1095, -2481, -366, -369, -577, 74, -2902, -249, 54, 110, 1067, 3055, 2801, -1859, 1429 },
++		{ -3378, -1130, -2554, 2030, -2134, 7991, 2540, -2141, -435, 275, 637, -3764, 5484, 3118, -1665, 102 },
++		{ -925, 1881, -1616, 3008, -1910, 6648, 3888, -1526, -2930, 446, -852, -3443, 4558, 398, -1694, 303 },
++		{ 4237, 2310, -1273, 2615, -3418, 336, 5454, -499, -3264, -1163, -958, -4868, 3386, -4518, -869, -1110 },
++		{ 867, 1023, -2631, -2297, 4178, -3412, -3629, 1363, 3928, 483, -735, -6057, -1605, 295, 2393, 860 },
++		{ -2234, -263, 2878, 590, 3224, -6768, -15873, 1223, 6296, 34, 119, -6608, -2110, 328, 2870, -280 },
++		{ -1508, 3346, -141, -61, 4521, -1869, -5365, 163, 5169, 738, -135, -4213, -2545, 391, -2695, 2196 },
++		{ -3005, -5178, 3417, -1464, -2697, 573, -2060, 92, -2636, 1160, 2185, 3160, -3633, -1465, -2876, 788 },
++		{ -3207, -948, -1662, -1399, -2484, 3282, -1049, 802, -5640, 1328, 12, 5035, -5059, -3483, 2072, 287 },
++		{ 6715, 1692, -2352, 1695, -2387, -5298, 5285, 586, -4829, -588, -1414, 4899, -4737, -2537, 1530, -761 },
++		{ -3045, -4131, -347, -1605, -2708, -12233, -2733, 1102, -4699, -287, -504, 3399, -4870, -288, 2674, -514 },
++		{ -504, -256, 241, -153, 329, 206, -233, 236, -603, 120, -915, 727, 163, 58, 395, -257 },
++		{ -461, -575, -197, -163, 171, 936, -1, 328, 734, 110, -742, 364, -894, -220, 308, -4 },
++		{ -161, -140, 1071, 75, 231, 19, 529, 151, -436, -161, -521, 598, -390, -738, -172, 409 },
++		{ 278, 187, 361, 50, -59, 139, 193, -302, 389, 216, 601, -62, 645, 174, 42, 630 },
++		{ 151, -973, -704, 73, 80, -2420, -263, 93, 596, 110, -320, 355, 1455, 3805, -2202, 687 },
++		{ -2789, -1862, -1129, -3312, -1064, -6558, -2864, -964, -385, 1693, 287, -4245, 963, 5804, 83, 1469 },
++		{ 722, 1247, 1151, -9988, -910, -5481, -3191, 178, -425, 1851, 1361, -14614, -266, 5834, 1435, 198 },
++		{ -3081, -5495, 2610, 100, -2241, -4209, -5834, -251, -4094, 1450, 1886, 2341, 1355, 1721, 913, 1111 },
++		{ -11542, -5945, 2596, 4446, -3520, 1587, -4206, -422, -1887, 1216, 1577, 7017, -6587, -6593, -1260, 954 },
++		{ -3638, -3515, 3510, 6903, 1821, -552, -2957, -1815, -83, -1932, -1615, 1627, -5332, -4960, -563, 870 },
++		{ 364, 2184, 1127, 105, -620, 5693, 3825, 1261, -197, -64, 594, -351, -1105, -5941, 45, 657 },
++		{ 9563, 8827, -11246, -984, 1973, 51, 5944, 265, -686, -1493, -1448, -5035, -179, -2123, 171, -714 },
++		{ 3403, 3135, -8052, -342, -500, -653, 2854, 365, 389, 103, -1957, -1696, 3740, -1835, 1467, -837 },
++		{ -293, 68, -545, -13, 67, -524, -417, 227, -401, 396, -579, 226, -576, -247, -474, 832 },
++		{ 89, 1223, -194, -183, -79, 319, -834, 40, 212, -694, -126, 341, -539, 255, 191, -203 },
++		{ 206, 503, -429, 483, 275, 223, 919, -149, -332, -25, 325, -349, -290, 413, 107, 81 },
++		{ -2124, 2229, 23560, -7631, -684, 2320, 1055, 5413, 1594, -11333, -495, -5958, -708, -7646, -6237, -2060 },
++		{ -19260, 546, -5622, -5925, 616, -19433, 15924, 289, -2064, -1470, -1445, 5590, 2242, -359, 4279, -1759 },
++		{ 2175, 1253, -466, 2801, 2010, 2452, 2814, 704, 3578, -235, -1850, -632, 2293, -6951, -107, 1507 },
++		{ 1134, 1656, -2912, -854, 2393, 4060, 1098, -737, 730, 23, 893, 5778, -1894, 5745, -257, -2341 },
++	},
++	.b1 = { -6723, -2043, -9300, 1976, -5941, -11082, -9440, -2432, -8175, 3369, 1658, -12998, -7210, -3045, 1853, 4091 },
++	.w2 = {
++		{ 1541, 1971, 1518, 1818, 1635, 1092, 2690, 2531, 2522, 3614, 3532, 3417, 3466, 2528, 281, -910 },
++		{ 3067, 2869, 2868, 2838, 2801, 3752, 5157, 2355, -787, -1966, -1680, -1600, -1049, -374, -1987, -5174 },
++		{ 3732, 3792, 3700, 3798, 3742, 3282, 5018, 5639, 5885, 2766, 2664, 1843, 2253, 2689, 2637, 1632 },
++		{ 1372, 1059, 1475, 766, -606, -42, 950, -597, -1500, -1472, -2890, -3259, -3418, -5505, -3700, -2029 },
++		{ 715, 1676, 1186, 998, 1126, 1335, 1970, 2531, 4302, 5841, 3685, -2913, -8958, -7954, -7495, -5079 },
++		{ 3022, 2923, 3147, 2991, 2867, 1539, 1421, 2840, 4591, 4597, 4484, 4506, 3821, 1408, 69, -879 },
++		{ 2711, 2817, 2708, 2823, 3081, 132, -284, -239, -505, -4320, -4047, -4854, -4735, -4295, -3007, -1982 },
++		{ 2770, 2525, 2797, 2565, 2772, 2955, 1622, 1401, 53, -1218, -1917, -676, -757, -1899, -730, 8357 },
++		{ 1243, 1249, 1401, 1387, 1282, 1157, 2771, 5595, 8187, -886, -5531, -8303, -7423, -7176, -6359, -4933 },
++		{ 919, 1325, 633, -182, -541, -1265, -307, 647, -1172, -4409, -6392, -6626, -10489, -3460, -2834, -1175 },
++		{ 2796, 3013, 3028, 2634, 2219, -106, 47, 1051, 1470, 901, 609, 1851, 1794, -391, -10243, -9526 },
++		{ 4823, 4919, 4676, 4988, 2793, 530, -74, -1153, -3586, -7242, -7536, -7952, -7272, -6831, -6548, -4444 },
++		{ 2009, 2439, 2482, 2797, 3017, 143, 170, -1472, -3005, -5839, -6710, -6784, -6476, -6338, -5304, -3488 },
++		{ 4220, 4176, 4241, 3308, 1934, -1586, -2195, -4224, -6786, -7103, -7684, -8366, -7869, -7738, -6602, -4562 },
++		{ 2698, 2749, 2874, 2659, 1927, 1347, 1790, 983, 1343, 461, -1759, -2460, -2143, -1832, -1359, -4231 },
++		{ 1879, 1737, 1878, 2384, 3042, 2845, 2368, 2173, 3766, 3591, 3100, 103, -2274, -10635, -5193, -2510 },
++	},
++	.b2 = { 12752, 12591, 12533, 13109, 14630, 16321, 7509, 3120, -970, 3510, 5618, 6417, 4558, 4695, 1409, -11650 },
++};
++
++#endif /* _CPUIDLE_NAP_WEIGHTS_H */

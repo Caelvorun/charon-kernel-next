@@ -590,7 +590,7 @@ jobs:
               r'     "\t\treturn;\n"),' '\n'
               ']\n'
           )
-          new_s = s.replace(a, b + a, 1)
+          new_s = s.replace(a, b, 1)
           compile(new_s, str(p), "exec")
           p.write_text(new_s)
           PYGMUHFI
@@ -635,10 +635,14 @@ jobs:
               r'     "\tif (!lock || !waiter || !list || *already_on_list)\n\t\treturn;\n"),' '\n'
               ']\n'
           )
-          new_s = s.replace(a, b + a[len(a):], 1)
+          new_s = s.replace(a, b, 1)
           compile(new_s, str(p), "exec")
           p.write_text(new_s)
           PYMUTEXFIX
+          grep -q 'synchronize/mutex.c' scripts/oplus_fix.py
+          grep -q 'vendor/oplus/kernel/synchronize/mutex.c|!(\*already_on_list)' scripts/build_vendor.sh
+          grep -q 'mvp_locking.c' scripts/walt_fix.py
+          echo "PYMUTEXFIX: verified oplus_fix.py, build_vendor.sh, walt_fix.py"
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

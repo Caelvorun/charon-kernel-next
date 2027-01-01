@@ -22,7 +22,7 @@ on:
         default: builtin
         options:
           - builtin
-          - off
+          - "off"
 
 concurrency:
   group: manager-matrix-${{ github.ref }}-${{ inputs.manager || 'official' }}-${{ inputs.nomount_mode || 'builtin' }}

@@ -259,8 +259,10 @@ jobs:
           extra = f'$C/scripts/config --file "$O/.config" {kcfg}'
           if nm == "off":
               extra += ' -d NOMOUNT'
-              s = s.replace('-e NOMOUNT', '-d NOMOUNT')
-              s = s.replace(' NOMOUNT ', ' ')
+              assert s.count('-e NOMOUNT') == 1
+              assert s.count(' HID_PID NOMOUNT FGETPRIORITY ') == 1
+              s = s.replace('-e NOMOUNT', '-d NOMOUNT', 1)
+              s = s.replace(' HID_PID NOMOUNT FGETPRIORITY ', ' HID_PID FGETPRIORITY ', 1)
           p.write_text(s.replace(a, extra + '\n' + a + '\ngrep -qx "CONFIG_KSU=y" "$O/.config"'))
           PYCONFIG
 

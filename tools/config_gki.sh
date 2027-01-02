@@ -48,9 +48,11 @@ $C/scripts/config --file "$O/.config" $args -d STATIC_USERMODEHELPER \
 	-e JOYSTICK_XPAD_FF -e JOYSTICK_XPAD_LEDS -e HID_PID \
 	-e LOGITECH_FF -e LOGIRUMBLEPAD2_FF -e HID_BETOP_FF -e STEAM_FF -e HID_GOOGLE_STADIA_FF \
 	-e TMPFS_POSIX_ACL -e TMPFS_XATTR \
+	-e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL -d NTFS3_64BIT_CLUSTER \
+	-e DEVTMPFS -d DEVTMPFS_MOUNT \
 	--set-str LOCALVERSION "$KNAME" -d LOCALVERSION_AUTO
 $M olddefconfig >> "$O/../gki-config.log" 2>&1
-for c in MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND JOYSTICK_XPAD_FF HID_PID TMPFS_POSIX_ACL TMPFS_XATTR; do
+for c in MEMCG_V1 RUST ASHMEM GENDWARFKSYMS DEBUG_INFO_DWARF5 DEBUG_INFO_BTF MODULE_ALLOW_BTF_MISMATCH MODULE_SIG_SHA256 CMDLINE_EXTEND JOYSTICK_XPAD_FF HID_PID TMPFS_POSIX_ACL TMPFS_XATTR NTFS3_FS NTFS3_LZX_XPRESS NTFS3_FS_POSIX_ACL DEVTMPFS; do
 	grep -q "^CONFIG_$c=y" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }
 done
 grep -q '^CONFIG_CMDLINE=".*kvm-arm.mode=protected.*bootconfig' "$O/.config" \
@@ -62,7 +64,7 @@ for c in $GKI_SELECTED; do
 	grep -qE "^CONFIG_$c=[ym]" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }
 done
 grep -q '^# CONFIG_STATIC_USERMODEHELPER is not set' "$O/.config" || { echo "config_gki: STATIC_USERMODEHELPER still on"; exit 1; }
-for c in HWMON CORESIGHT; do
+for c in HWMON CORESIGHT NTFS3_64BIT_CLUSTER DEVTMPFS_MOUNT; do
 	grep -q "^# CONFIG_$c is not set" "$O/.config" || { echo "config_gki: CONFIG_$c still on"; exit 1; }
 done
 grep -q '^CONFIG_PID_IN_CONTEXTIDR=y' "$O/.config" || { echo "config_gki: CONFIG_PID_IN_CONTEXTIDR did not take"; exit 1; }

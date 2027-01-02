@@ -671,6 +671,52 @@ jobs:
           grep -q 'mvp_locking.c' scripts/walt_fix.py
           echo "PYMUTEXFIX: verified oplus_fix.py, build_vendor.sh, walt_fix.py"
 
+          python3 - <<'PYWIFIFORTIFY'
+          from pathlib import Path
+          # Backport Wi-Fi qcacld-3.0 ML partner link FORTIFY_SOURCE bounds check
+          # (from palazik/dev 27855602ad / JlANBA r13 9c6df75d03).
+          p = Path("scripts/vendor_fix.py")
+          s = p.read_text()
+          a = '        "enum cnss_driver_status status)",\n    ),\n'
+          assert s.count(a) == 1, "vendor_fix.py anchor missing"
+          b = (
+              '        "enum cnss_driver_status status)",\n'
+              '    ),\n\n'
+              '    # Wi-Fi: bound ML partner link loops to array size for FORTIFY_SOURCE (from palazik/dev 27855602ad)\n'
+              '    (\n'
+              '        "vendor/qcom/opensource/wlan/qcacld-3.0/core/mac/src/pe/lim/lim_api.c",\n'
+              r'        "\t\t    struct mlo_partner_info *partner_info)\n{\n\tuint8_t i;\n\n"' '\n'
+              r'        "\tfor (i = 0; i < partner_info->num_partner_links; i++) {\n"' '\n'
+              r'        "\t\tif (partner_info->partner_link_info[i].link_id == req_link_id &&\n",' '\n'
+              r'        "\t\t    struct mlo_partner_info *partner_info)\n{\n\tuint8_t i;\n\n"' '\n'
+              r'        "\tfor (i = 0; i < partner_info->num_partner_links &&\t/* op13: within the array (scripts/vendor_fix.py) */\n"' '\n'
+              r'        "\t\t    i < QDF_ARRAY_SIZE(partner_info->partner_link_info); i++) {\n"' '\n'
+              r'        "\t\tif (partner_info->partner_link_info[i].link_id == req_link_id &&\n",' '\n'
+              '        "op13: within the array (",\n'
+              '    ),\n'
+              '    (\n'
+              '        "vendor/qcom/opensource/wlan/qcacld-3.0/core/mac/src/pe/lim/lim_api.c",\n'
+              r'        "\tfor (i = 0; i < ml_partner_info.num_partner_links; i++) {\n",' '\n'
+              r'        "\tfor (i = 0; i < ml_partner_info.num_partner_links &&\t/* op13: within the array, too */\n"' '\n'
+              r'        "\t\t    i < QDF_ARRAY_SIZE(ml_partner_info.partner_link_info); i++) {\n",' '\n'
+              '        "op13: within the array, too",\n'
+              '    ),\n'
+          )
+          new_s = s.replace(a, b, 1)
+          compile(new_s, str(p), "exec")
+          p.write_text(new_s)
+
+          p = Path("scripts/build_vendor.sh")
+          s = p.read_text()
+          a = 'vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h|avoid mutex_lock(NULL) on 6.7+\n'
+          assert s.count(a) == 1, "build_vendor.sh wlan_hdd_main.h anchor missing"
+          b = 'vendor/qcom/opensource/wlan/qcacld-3.0/core/mac/src/pe/lim/lim_api.c|op13: within the array, too\n'
+          p.write_text(s.replace(a, a + b, 1))
+          PYWIFIFORTIFY
+          grep -q 'lim_api.c' scripts/vendor_fix.py
+          grep -qF 'vendor/qcom/opensource/wlan/qcacld-3.0/core/mac/src/pe/lim/lim_api.c|op13: within the array, too' scripts/build_vendor.sh
+          echo "PYWIFIFORTIFY: verified vendor_fix.py and build_vendor.sh"
+
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:

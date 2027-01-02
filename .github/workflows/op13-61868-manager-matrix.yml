@@ -268,14 +268,27 @@ jobs:
           s = p.read_text()
           a = '$M olddefconfig >> "$O/../gki-config.log" 2>&1'
           assert s.count(a) == 1
-          extra = f'$C/scripts/config --file "$O/.config" {kcfg}'
+          extra = (
+              f'$C/scripts/config --file "$O/.config" {kcfg}'
+              ' -e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL'
+              ' -d NTFS3_64BIT_CLUSTER -e DEVTMPFS -d DEVTMPFS_MOUNT'
+          )
           if nm == "off":
               extra += ' -d NOMOUNT'
               assert s.count('-e NOMOUNT') == 1
               assert s.count(' HID_PID NOMOUNT FGETPRIORITY ') == 1
               s = s.replace('-e NOMOUNT', '-d NOMOUNT', 1)
               s = s.replace(' HID_PID NOMOUNT FGETPRIORITY ', ' HID_PID FGETPRIORITY ', 1)
-          p.write_text(s.replace(a, extra + '\n' + a + '\ngrep -qx "CONFIG_KSU=y" "$O/.config"'))
+          fs_gate = (
+              'grep -qx "CONFIG_KSU=y" "$O/.config"\n'
+              'for c in NTFS3_FS NTFS3_LZX_XPRESS NTFS3_FS_POSIX_ACL DEVTMPFS; do\n'
+              '\tgrep -qx "CONFIG_$c=y" "$O/.config" || { echo "config_gki: CONFIG_$c did not take"; exit 1; }\n'
+              'done\n'
+              'for c in NTFS3_64BIT_CLUSTER DEVTMPFS_MOUNT; do\n'
+              '\tgrep -qx "# CONFIG_$c is not set" "$O/.config" || { echo "config_gki: CONFIG_$c still on"; exit 1; }\n'
+              'done'
+          )
+          p.write_text(s.replace(a, extra + '\n' + a + '\n' + fs_gate))
           PYCONFIG
 
           python3 - <<'PYMEMCOMP'
@@ -729,6 +742,12 @@ jobs:
           grep -qx CONFIG_TMPFS_XATTR=y out/gki/.config
           grep -qx CONFIG_TMPFS_POSIX_ACL=y out/gki/.config
           grep -qx CONFIG_EXT4_FS=y out/gki/.config
+          grep -qx CONFIG_NTFS3_FS=y out/gki/.config
+          grep -qx CONFIG_NTFS3_LZX_XPRESS=y out/gki/.config
+          grep -qx CONFIG_NTFS3_FS_POSIX_ACL=y out/gki/.config
+          grep -qx '# CONFIG_NTFS3_64BIT_CLUSTER is not set' out/gki/.config
+          grep -qx CONFIG_DEVTMPFS=y out/gki/.config
+          grep -qx '# CONFIG_DEVTMPFS_MOUNT is not set' out/gki/.config
           grep -qx '# CONFIG_CPU_IDLE_GOV_NAP is not set' out/gki/.config
           if [ "$NOMOUNT_MODE" = "builtin" ]; then
             grep -qx CONFIG_NOMOUNT=y out/gki/.config
@@ -751,6 +770,25 @@ jobs:
               grep -qx CONFIG_KSU_MULTI_MANAGER_SUPPORT=y out/gki/.config
               ;;
           esac
+          python3 - <<'PYIKCFG'
+          from pathlib import Path
+          import zlib
+          data = Path("out/gki/arch/arm64/boot/Image").read_bytes()
+          st = data.find(b"IKCFG_ST")
+          ed = data.find(b"IKCFG_ED", st + 8) if st != -1 else -1
+          assert st != -1 and ed != -1, "IKCONFIG markers not found in Image"
+          cfg = set(zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[st + 8:ed]).decode("utf-8", "replace").splitlines())
+          for line in (
+              "CONFIG_NTFS3_FS=y",
+              "CONFIG_NTFS3_LZX_XPRESS=y",
+              "CONFIG_NTFS3_FS_POSIX_ACL=y",
+              "# CONFIG_NTFS3_64BIT_CLUSTER is not set",
+              "CONFIG_DEVTMPFS=y",
+              "# CONFIG_DEVTMPFS_MOUNT is not set",
+          ):
+              assert line in cfg, f"IKCONFIG missing expected line: {line}"
+          print("IKCONFIG FS gate: NTFS3 (built-in + LZX/XPRESS + ACL, 64bit cluster off) & DEVTMPFS (built-in, mount off) verified in Image")
+          PYIKCFG
           test -s out/boot/boot-full.img
           (
             . scripts/env.sh

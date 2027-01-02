@@ -1,0 +1,31 @@
+name: SDDC Recovery Offline Test
+
+on:
+  pull_request:
+    branches: [exp/op13-61868-manager-matrix]
+  workflow_dispatch:
+
+jobs:
+  sddc-recovery-offline-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify pinned donor hashes and run offline SDDC recovery tests
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/sddc_recovery/charon_sddc_delta.h)" = "5688d939b87cadb372a79f435fb30dec5b64863c"
+          test "$(git hash-object tests/sddc_recovery/charon_sddc_delta.c)" = "220431292004ed8c099df269e26dffd939ce0679"
+          gcc -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tests/sddc_recovery/charon_sddc_delta.c \
+            tests/sddc_recovery/charon_sddc_recovery_test.c \
+            -o /tmp/charon_sddc_recovery_test_asan
+          /tmp/charon_sddc_recovery_test_asan
+          gcc -O2 -Wall -Wextra -Werror \
+            tests/sddc_recovery/charon_sddc_delta.c \
+            tests/sddc_recovery/charon_sddc_recovery_test.c \
+            -o /tmp/charon_sddc_recovery_test
+          /tmp/charon_sddc_recovery_test
